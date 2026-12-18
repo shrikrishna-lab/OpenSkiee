@@ -101,6 +101,91 @@ def _bind_hover(widget: tk.Widget, normal_bg: str, hover_bg: str) -> None:
     widget.bind("<Leave>", lambda _e: widget.configure(bg=normal_bg), add="+")
 
 
+def _rounded_button(
+    parent: tk.Misc,
+    text: str,
+    command: Callable[[], None],
+    *,
+    parent_bg: str,
+    bg: str,
+    hover_bg: str,
+    fg: str,
+    outline: str = "",
+    radius: int = 8,
+    padx: int = 14,
+    height: int = 32,
+    font: tuple[Any, ...] = FONT_LABEL,
+) -> tk.Canvas:
+    width = max(72, len(text) * 8 + padx * 2)
+    cv = tk.Canvas(parent, width=width, height=height, bg=parent_bg, highlightthickness=0, bd=0, cursor="hand2")
+    state = {"hover": False, "pressed": False}
+
+    def draw() -> None:
+        cv.delete("all")
+        fill = hover_bg if (state["hover"] or state["pressed"]) else bg
+        inset = 2 if state["pressed"] else 1
+        pts = rounded_rect_points(inset, inset, width - inset, height - inset, max(4, radius - (1 if state["pressed"] else 0)))
+        cv.create_polygon(pts, fill=fill, outline=outline or fill, width=1, smooth=True)
+        cv.create_text(width // 2, height // 2, text=text, fill=fg, font=font)
+
+    def on_enter(_e) -> None:
+        state["hover"] = True
+        draw()
+
+    def on_leave(_e) -> None:
+        state["hover"] = False
+        state["pressed"] = False
+        draw()
+
+    def on_press(_e) -> None:
+        state["pressed"] = True
+        draw()
+
+    def on_release(e) -> None:
+        was_pressed = state["pressed"]
+        state["pressed"] = False
+        draw()
+        if was_pressed and 0 <= e.x <= width and 0 <= e.y <= height:
+            command()
+
+    cv.bind("<Enter>", on_enter)
+    cv.bind("<Leave>", on_leave)
+    cv.bind("<ButtonPress-1>", on_press)
+    cv.bind("<ButtonRelease-1>", on_release)
+    draw()
+    return cv
+
+
+def _make_rounded_container(
+    parent: tk.Misc,
+    *,
+    outer_bg: str,
+    fill_bg: str,
+    border_col: str,
+    radius: int = 14,
+    padx: int = 20,
+    pady: int = 16,
+    width: int | None = None,
+) -> tuple[tk.Canvas, tk.Frame]:
+    kw: dict[str, Any] = {"bg": outer_bg, "highlightthickness": 0, "bd": 0}
+    if width is not None:
+        kw["width"] = width
+    cv = tk.Canvas(parent, **kw)
+    inner = tk.Frame(cv, bg=fill_bg)
+    win_id = cv.create_window(padx, pady, window=inner, anchor="nw")
+
+    def on_cfg(evt) -> None:
+        w, h = max(40, evt.width), max(40, evt.height)
+        cv.delete("bg_card")
+        pts = rounded_rect_points(1, 1, w - 1, h - 1, radius)
+        cv.create_polygon(pts, fill=fill_bg, outline=border_col, width=1, smooth=True, tags="bg_card")
+        cv.tag_lower("bg_card")
+        cv.itemconfigure(win_id, width=max(20, w - padx * 2), height=max(20, h - pady * 2))
+
+    cv.bind("<Configure>", on_cfg)
+    return cv, inner
+
+
 def _draw_cloud_sprite(
     cv: tk.Canvas,
     cache: CloudSpriteCache,
@@ -375,6 +460,8 @@ class FloatingPillWindow:
         self._input_rect: tuple[int, int, int, int] = (0, 0, 0, 0)
         self._stop_rect: tuple[int, int, int, int] = (0, 0, 0, 0)
         self._resume_rect: tuple[int, int, int, int] = (0, 0, 0, 0)
+        self._hover_btn: str | None = None
+        self._pressed_btn: str | None = None
         self._drag_origin: tuple[int, int, int, int] | None = None
         self._pulse = 0
 
@@ -440,8 +527,9 @@ class FloatingPillWindow:
                 win.wm_attributes("-alpha", 0.94)
             except tk.TclError:
                 pass
-        cv = tk.Canvas(win, bg="#010203", highlightthickness=0, bd=0, cursor="fleur")
+        cv = tk.Canvas(win, bg="#010203", highlightthickness=0, bd=0, cursor="arrow")
         cv.pack(fill="both", expand=True)
+        cv.bind("<Motion>", self._on_motion)
         cv.bind("<ButtonPress-1>", self._on_press)
         cv.bind("<B1-Motion>", self._on_drag)
         cv.bind("<ButtonRelease-1>", self._on_release)
@@ -452,8 +540,37 @@ class FloatingPillWindow:
         _apply_noactivate(win)
 
     def _set_hovered(self, on: bool) -> None:
-        if self.bar.hovered != on:
-            self.bar.hovered = on
+        changed = self.bar.hovered != on
+        self.bar.hovered = on
+        if not on:
+            if self._hover_btn is not None:
+                changed = True
+            self._hover_btn = None
+            self._pressed_btn = None
+        if changed:
+            self.redraw()
+
+    def _hit_target(self, x: int, y: int) -> str | None:
+        for name, rect in (
+            ("close", self._close_rect),
+            ("resume", self._resume_rect),
+            ("stop", self._stop_rect),
+        ):
+            x1, y1, x2, y2 = rect
+            if x1 <= x <= x2 and y1 <= y <= y2:
+                return name
+        ix1, iy1, ix2, iy2 = self._input_rect
+        if ix1 <= x <= ix2 and iy1 <= y <= iy2 and self.bar.state in ("idle", "listening", "done"):
+            return "input"
+        return None
+
+    def _on_motion(self, evt) -> None:
+        hit = self._hit_target(evt.x, evt.y)
+        if self._cv is not None:
+            cur = "hand2" if hit in ("close", "stop", "resume") else ("xterm" if hit == "input" else "fleur")
+            self._cv.configure(cursor=cur)
+        if hit != self._hover_btn:
+            self._hover_btn = hit
             self.redraw()
 
     def _open_inline_type(self) -> None:
@@ -491,32 +608,13 @@ class FloatingPillWindow:
             self._entry = None
 
     def _on_press(self, evt) -> None:
-        cx1, cy1, cx2, cy2 = self._close_rect
-        if cx1 <= evt.x <= cx2 and cy1 <= evt.y <= cy2:
+        hit = self._hit_target(evt.x, evt.y)
+        if hit in ("close", "resume", "stop", "input"):
             self._drag_origin = None
-            self._close_inline_type()
-            if self._on_dismiss is not None:
-                self._on_dismiss()
-            else:
-                self.bar.visible = False
-                self.hide()
+            self._pressed_btn = hit
+            self.redraw()
             return
-        rx1, ry1, rx2, ry2 = self._resume_rect
-        if rx1 <= evt.x <= rx2 and ry1 <= evt.y <= ry2:
-            self._drag_origin = None
-            self._on_resume()
-            return
-        sx1, sy1, sx2, sy2 = self._stop_rect
-        if sx1 <= evt.x <= sx2 and sy1 <= evt.y <= sy2:
-            self._drag_origin = None
-            self._close_inline_type()
-            self._on_stop()
-            return
-        ix1, iy1, ix2, iy2 = self._input_rect
-        if ix1 <= evt.x <= ix2 and iy1 <= evt.y <= iy2 and self.bar.state in ("idle", "listening", "done"):
-            self._drag_origin = None
-            self._open_inline_type()
-            return
+        self._pressed_btn = None
         if self._win is not None:
             self._drag_origin = (evt.x_root, evt.y_root, self._win.winfo_x(), self._win.winfo_y())
 
@@ -534,8 +632,32 @@ class FloatingPillWindow:
         )
         self._win.geometry(f"+{pos[0]}+{pos[1]}")
 
-    def _on_release(self, _evt) -> None:
+    def _on_release(self, evt) -> None:
+        pressed = self._pressed_btn
+        self._pressed_btn = None
         self._drag_origin = None
+        if pressed is not None:
+            hit = self._hit_target(evt.x, evt.y)
+            if hit == pressed:
+                if pressed == "close":
+                    self._close_inline_type()
+                    if self._on_dismiss is not None:
+                        self._on_dismiss()
+                    else:
+                        self.bar.visible = False
+                        self.hide()
+                    return
+                if pressed == "resume":
+                    self._on_resume()
+                    return
+                if pressed == "stop":
+                    self._close_inline_type()
+                    self._on_stop()
+                    return
+                if pressed == "input":
+                    self._open_inline_type()
+            self.redraw()
+            return
         if self.bar.position is not None:
             self._on_position_save(self.bar.position)
 
@@ -586,8 +708,10 @@ class FloatingPillWindow:
         # Top-left circular close (×) button overlapping pill corner
         cx_btn, cy_btn = px1 + 3, py1 + 3
         self._close_rect = (cx_btn - 9, cy_btn - 9, cx_btn + 9, cy_btn + 9)
-        cv.create_oval(cx_btn - 8, cy_btn - 8, cx_btn + 8, cy_btn + 8, fill="#26262C", outline="#3C3C46", width=1)
-        cv.create_text(cx_btn, cy_btn, text="×", fill="#A1A1AA", font=("Segoe UI", 9, "bold"))
+        cr = 7 if self._pressed_btn == "close" else 8
+        c_fill = "#3A3A44" if self._hover_btn == "close" else "#26262C"
+        cv.create_oval(cx_btn - cr, cy_btn - cr, cx_btn + cr, cy_btn + cr, fill=c_fill, outline="#4A4A56" if self._hover_btn == "close" else "#3C3C46", width=1)
+        cv.create_text(cx_btn, cy_btn, text="×", fill="#FFFFFF" if self._hover_btn == "close" else "#A1A1AA", font=("Segoe UI", 9, "bold"))
 
         # Animated OpenSkiee cloud mascot perched on top-center of pill
         pose = cloud_motion_offsets(
@@ -634,15 +758,18 @@ class FloatingPillWindow:
         if self.bar.show_stop:
             sx1, sy1, sx2, sy2 = px2 - 33, py1 + 6, px2 - 5, py1 + 34
             self._stop_rect = (sx1, sy1, sx2, sy2)
-            cv.create_oval(sx1, sy1, sx2, sy2, fill="#F4F4F6", outline="")
-            cv.create_rectangle(sx1 + 9, sy1 + 9, sx2 - 9, sy2 - 9, fill="#141418", outline="")
+            shrink = 2 if self._pressed_btn == "stop" else 0
+            s_fill = "#FFFFFF" if self._hover_btn == "stop" else "#F4F4F6"
+            cv.create_oval(sx1 + shrink, sy1 + shrink, sx2 - shrink, sy2 - shrink, fill=s_fill, outline="#FF6233" if self._hover_btn == "stop" else "", width=1)
+            cv.create_rectangle(sx1 + 9 + shrink, sy1 + 9 + shrink, sx2 - 9 - shrink, sy2 - 9 - shrink, fill="#141418", outline="")
         else:
             self._stop_rect = (0, 0, 0, 0)
 
         if self.bar.paused_by_user:
             rx1, ry1, rx2, ry2 = px2 - 96, py1 + 8, px2 - 38, py1 + 32
             self._resume_rect = (rx1, ry1, rx2, ry2)
-            cv.create_polygon(rounded_rect_points(rx1, ry1, rx2, ry2, 12), fill="#FF6233", outline="", smooth=True)
+            r_fill = "#FF8F61" if self._hover_btn == "resume" else "#FF6233"
+            cv.create_polygon(rounded_rect_points(rx1, ry1, rx2, ry2, 12), fill=r_fill, outline="", smooth=True)
             cv.create_text((rx1 + rx2) // 2, (ry1 + ry2) // 2, text="Resume", fill="#FFFFFF", font=FONT_CAPTION)
         else:
             self._resume_rect = (0, 0, 0, 0)
@@ -869,13 +996,13 @@ class FreefallDesktopApp:
             bottom, text="Quit OpenSkiee", command=self.quit, bg=pal.surface_hover, fg=pal.ink2, relief="flat", padx=10, pady=5, font=FONT_CAPTION, cursor="hand2"
         ).pack(fill="x")
 
-        # OpenCode inner workspace container (#141418 inside #09090B outer frame)
+        # OpenCode inner rounded workspace container (#141418 inside #09090B outer frame)
         workspace_wrap = tk.Frame(shell, bg=pal.surface, padx=12, pady=12)
         workspace_wrap.pack(side="left", fill="both", expand=True)
-        self._content = tk.Frame(
-            workspace_wrap, bg=pal.surface_sunken, highlightbackground=pal.hairline, highlightthickness=1, padx=28, pady=22
+        workspace_cv, self._content = _make_rounded_container(
+            workspace_wrap, outer_bg=pal.surface, fill_bg=pal.surface_sunken, border_col=pal.hairline, radius=14, padx=26, pady=22
         )
-        self._content.pack(fill="both", expand=True)
+        workspace_cv.pack(fill="both", expand=True)
         self._switch_page(self._active_page)
 
     def _switch_page(self, page: str) -> None:
@@ -953,13 +1080,17 @@ class FreefallDesktopApp:
         cols.pack(fill="both", expand=True)
         left_col = tk.Frame(cols, bg=pal.surface_sunken)
         left_col.pack(side="left", fill="both", expand=True, padx=(0, 16))
-        right_col = tk.Frame(cols, bg=pal.surface_hover, highlightbackground=pal.hairline, highlightthickness=1, width=210, padx=16, pady=16)
-        right_col.pack(side="right", fill="y")
-        right_col.pack_propagate(False)
+        right_cv, right_col = _make_rounded_container(
+            cols, outer_bg=pal.surface_sunken, fill_bg=pal.surface_hover, border_col=pal.hairline, radius=12, padx=16, pady=16, width=216
+        )
+        right_cv.pack(side="right", fill="y")
 
-        # Quick command / mode card
-        hero = tk.Frame(left_col, bg=pal.surface_hover, highlightbackground=pal.hairline, highlightthickness=1, padx=18, pady=16)
-        hero.pack(fill="x", pady=(0, 14))
+        # Quick command / mode rounded card
+        hero_cv, hero = _make_rounded_container(
+            left_col, outer_bg=pal.surface_sunken, fill_bg=pal.surface_hover, border_col=pal.hairline, radius=12, padx=18, pady=14
+        )
+        hero_cv.configure(height=124)
+        hero_cv.pack(fill="x", pady=(0, 14))
         st_row = tk.Frame(hero, bg=pal.surface_hover)
         st_row.pack(fill="x", pady=(0, 10))
         word, dot_col = status_display(self._status_text, self.pill.bar.state)
@@ -967,17 +1098,21 @@ class FreefallDesktopApp:
         if self._mic_test_note:
             status_note = f"{status_note} · {self._mic_test_note}"
         tk.Label(st_row, text=status_note, bg=pal.surface_hover, fg=dot_col, font=FONT_LABEL).pack(side="left")
-        tk.Button(
-            st_row, text="Start Listening", command=self._trigger_listen_from_ui,
-            bg=pal.canopy, fg="#FFFFFF", relief="flat", padx=14, pady=5, font=FONT_LABEL, cursor="hand2",
+        listen_lbl = "Stop Listening" if self._ptt_active else "Start Listening"
+        _rounded_button(
+            st_row, listen_lbl, self._trigger_listen_from_ui,
+            parent_bg=pal.surface_hover, bg=pal.canopy, hover_bg=pal.canopy_hi, fg="#FFFFFF", radius=8, padx=14, height=32,
         ).pack(side="right")
-        tk.Button(
-            st_row, text="Test Mic", command=self._test_mic,
-            bg=pal.surface_sunken, fg=pal.ink2, relief="flat", padx=10, pady=5, font=FONT_CAPTION, cursor="hand2",
+        _rounded_button(
+            st_row, "Test Mic", self._test_mic,
+            parent_bg=pal.surface_hover, bg=pal.surface_sunken, hover_bg=pal.hairline, fg=pal.ink, outline=pal.hairline_strong, radius=8, padx=12, height=32, font=FONT_CAPTION,
         ).pack(side="right", padx=(0, 8))
 
-        inp_box = tk.Frame(hero, bg=pal.surface_sunken, highlightbackground=pal.hairline_strong, highlightthickness=1, padx=10, pady=6)
-        inp_box.pack(fill="x")
+        inp_cv, inp_box = _make_rounded_container(
+            hero, outer_bg=pal.surface_hover, fill_bg=pal.surface_sunken, border_col=pal.hairline_strong, radius=10, padx=12, pady=6
+        )
+        inp_cv.configure(height=46)
+        inp_cv.pack(fill="x")
         ent = tk.Entry(inp_box, bg=pal.surface_sunken, fg=pal.ink, insertbackground=pal.ink, relief="flat", font=FONT_BODY)
         ent.pack(side="left", fill="x", expand=True)
 
@@ -989,12 +1124,17 @@ class FreefallDesktopApp:
             self._run_text_command(txt)
 
         ent.bind("<Return>", send_cmd)
-        tk.Button(inp_box, text="Run", command=send_cmd, bg=pal.canopy, fg="#FFFFFF", relief="flat", padx=14, pady=4, font=FONT_LABEL, cursor="hand2").pack(side="right")
+        _rounded_button(
+            inp_box, "Run", send_cmd,
+            parent_bg=pal.surface_sunken, bg=pal.canopy, hover_bg=pal.canopy_hi, fg="#FFFFFF", radius=8, padx=14, height=30,
+        ).pack(side="right")
 
         # Recent activity feed
         tk.Label(left_col, text="RECENT ACTIVITY", bg=pal.surface_sunken, fg=pal.ink3, font=FONT_CAPTION, anchor="w").pack(fill="x", pady=(2, 8))
-        rec_card = tk.Frame(left_col, bg=pal.surface_hover, highlightbackground=pal.hairline, highlightthickness=1, padx=16, pady=12)
-        rec_card.pack(fill="both", expand=True)
+        rec_cv, rec_card = _make_rounded_container(
+            left_col, outer_bg=pal.surface_sunken, fill_bg=pal.surface_hover, border_col=pal.hairline, radius=12, padx=16, pady=12
+        )
+        rec_cv.pack(fill="both", expand=True)
         if not self._sessions:
             tk.Label(rec_card, text=f"Nothing here yet · Hold {self.app_state.hotkey} or type above.", bg=pal.surface_hover, fg=pal.ink2, font=FONT_BODY).pack(expand=True)
         else:
@@ -1319,7 +1459,10 @@ class FreefallDesktopApp:
         self.client.send_text(text)
 
     def _trigger_listen_from_ui(self) -> None:
-        self._start_talk(from_mouse=False)
+        if self._ptt_active:
+            self._end_talk(from_mouse=True)
+        else:
+            self._start_talk(from_mouse=True)
 
     def _stop_active(self) -> None:
         self.speaker.stop()
