@@ -1523,6 +1523,8 @@ class FreefallDesktopApp:
 
     def _on_status(self, status: str) -> None:
         self._status_text = status
+        if status == "Connected":
+            self._last_error = ""
         self._tray.set_tooltip(f"OpenSkiee ({self.cfg.mode}) — {status}")
         if self._active_page == "home" and self.root.state() != "withdrawn":
             self._render_home()

@@ -25,12 +25,11 @@ from ..capture.gate import ChangeGate, encode_jpeg
 from ..clock import SessionClock
 from ..commands import GUIDE_VERBS, Command, parse_line
 from ..config import _is_loopback
-
-APP_KEYS_ENV = "FREEFALL_APP_KEYS"
 from ..safety.killswitch import KillSwitch
 from ..server.session import HEADER
 from .overlay import OverlayModel
 
+APP_KEYS_ENV = "FREEFALL_APP_KEYS"
 DEFAULT_WS_URL = "ws://127.0.0.1:8765/v1/session"
 
 
@@ -334,7 +333,19 @@ class BrainSessionClient:
             connect_kw: dict[str, Any] = {"max_size": 8 << 20}
             if _is_loopback(host):
                 connect_kw["proxy"] = None
-            async with connect(self.cfg.brain_url, **connect_kw) as ws:
+            async def _open_ws():
+                try:
+                    return await connect(self.cfg.brain_url, **connect_kw).__aenter__()
+                except OSError:
+                    if not self.cfg.auto_serve:
+                        raise
+                    await asyncio.sleep(0.35)
+                    self._brain_mgr = BrainProcessManager(self.cfg, self.keys)
+                    self._brain_mgr.ensure_running()
+                    return await connect(self.cfg.brain_url, **connect_kw).__aenter__()
+
+            ws = await _open_ws()
+            try:
                 self._ws = ws
                 displays = self._display_info()
                 await self._send_json(
@@ -360,6 +371,11 @@ class BrainSessionClient:
                 finally:
                     cap_task.cancel()
                     await asyncio.gather(cap_task, return_exceptions=True)
+            finally:
+                try:
+                    await ws.close()
+                except Exception:
+                    pass
         except Exception as exc:
             self.callbacks.on_error("connection", str(exc))
             self.callbacks.on_status(f"Disconnected: {exc}")
