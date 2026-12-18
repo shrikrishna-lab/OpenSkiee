@@ -68,6 +68,7 @@ class AppCallbacks:
     on_live_transcript: Callable[[str, str, bool], None] = lambda _r, _t, _f: None
     on_task: Callable[[dict[str, Any]], None] = lambda _d: None
     on_error: Callable[[str, str], None] = lambda _c, _m: None
+    on_takeover: Callable[[str], None] = lambda _k: None
 
 
 def _port_open(host: str, port: int, timeout: float = 0.25) -> bool:
@@ -382,17 +383,21 @@ class BrainSessionClient:
         except Exception:
             return [{"id": 1, "width_pt": 1920, "height_pt": 1080, "scale": 1.0, "origin": [0, 0]}]
 
+    def handle_takeover(self, kind: str) -> bool:
+        """Pause Drive/Live on user mouse/key takeover and release any held keys."""
+        if not (self._live_on or self.cfg.mode == "drive"):
+            return False
+        if self._executor is not None and hasattr(self._executor, "release_all"):
+            self._executor.release_all()
+        self._post_coro(self._send_json("computer.input.nack", scope="user-input", cmd_ids=[], released=[]))
+        self.callbacks.on_takeover(kind)
+        return True
+
     def _start_monitor(self) -> None:
         if sys.platform != "win32":
             return
         try:
             from ..act.interrupt import UserInputMonitor
-
-            def on_user(_kind: str):
-                if self._live_on or self.cfg.mode == "drive":
-                    self._post_coro(
-                        self._send_json("computer.input.nack", scope="user-input", cmd_ids=[], released=[])
-                    )
 
             def on_esc2():
                 self._killswitch.trigger("Esc twice")
@@ -400,7 +405,7 @@ class BrainSessionClient:
                     self._executor.release_all()
                 self._post_coro(self._send_json("computer.input.nack", scope="escape", cmd_ids=[], released=[]))
 
-            self._monitor = UserInputMonitor(self._killswitch, on_user_input=on_user, on_kill=on_esc2).start()
+            self._monitor = UserInputMonitor(self._killswitch, on_user_input=self.handle_takeover, on_kill=on_esc2).start()
         except Exception as exc:
             self.callbacks.on_log(f"Input monitor unavailable: {exc}")
 
@@ -518,6 +523,12 @@ class BrainSessionClient:
             if mode == "guide" and parsed.verb not in GUIDE_VERBS:
                 results.append({"cmd_id": cid, "ok": False, "at": self._clock.now(), "error": "bad_command"})
                 continue
+            if parsed.verb in ("click", "double", "right") and "x" in parsed.args and "y" in parsed.args:
+                px, py = int(parsed.args["x"]), int(parsed.args["y"])
+                self.overlay.apply_command(
+                    Command("point_at", {"x": px, "y": py, "ttl_s": 1.2}, f"point_at {px} {py}")
+                )
+                self.callbacks.on_draw_update()
             if mode == "dry-run":
                 self.callbacks.on_log(f"[dry-run] {line}")
                 results.append({"cmd_id": cid, "ok": True, "at": self._clock.now(), "observed": {"via": "dry-run"}})

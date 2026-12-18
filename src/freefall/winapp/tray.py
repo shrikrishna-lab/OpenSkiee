@@ -6,12 +6,14 @@ import ctypes
 import sys
 import threading
 from ctypes import wintypes
+from pathlib import Path
 from typing import Callable
 
 WM_DESTROY = 0x0002
 WM_COMMAND = 0x0111
 WM_USER = 0x0400
 WM_TRAY = WM_USER + 20
+WM_WAKE_POPOVER = WM_USER + 21
 WM_LBUTTONUP = 0x0202
 WM_RBUTTONUP = 0x0205
 WM_CONTEXTMENU = 0x007B
@@ -24,20 +26,28 @@ NIF_ICON = 0x00000002
 NIF_TIP = 0x00000004
 
 IDI_APPLICATION = 32512
+IMAGE_ICON = 1
+LR_LOADFROMFILE = 0x0010
+SM_CXSMICON = 49
+SM_CYSMICON = 50
 MF_STRING = 0x0000
 MF_SEPARATOR = 0x0800
 TPM_RETURNCMD = 0x0100
 TPM_NONOTIFY = 0x0080
 
-CMD_SHOW = 1001
-CMD_MODE_DRY = 1002
-CMD_MODE_BG = 1003
-CMD_MODE_GUIDE = 1004
-CMD_MODE_DRIVE = 1005
+CMD_OPEN = 1001
+CMD_LISTEN = 1002
 CMD_STOP = 1006
 CMD_QUIT = 1007
 
 LRESULT = ctypes.c_ssize_t
+
+_ICON_PATH = Path(__file__).resolve().parent / "assets" / "opskiee.ico"
+
+
+def resolve_icon_path() -> Path | None:
+    """Return the bundled ``opskiee.ico`` path when present, else ``None``."""
+    return _ICON_PATH if _ICON_PATH.is_file() else None
 
 
 class _WndClassW(ctypes.Structure):
@@ -76,23 +86,30 @@ class _NotifyIconDataW(ctypes.Structure):
 
 
 class TrayIcon:
-    """Windows notification area icon with Show/Mode/Stop/Quit actions."""
+    """Minimal Windows tray launcher/quit icon (no popover UI)."""
 
     def __init__(
         self,
         *,
-        on_toggle: Callable[[], None],
-        on_mode: Callable[[str], None],
+        on_open: Callable[[], None],
+        on_listen: Callable[[], None],
         on_stop: Callable[[], None],
         on_quit: Callable[[], None],
-        tooltip: str = "Freefall",
+        on_wake: Callable[[], None] | None = None,
+        tooltip: str = "OpenSkiee",
+        visible: bool = True,
     ):
-        self._on_toggle = on_toggle
-        self._on_mode = on_mode
+        self._on_open = on_open
+        self._on_listen = on_listen
         self._on_stop = on_stop
         self._on_quit = on_quit
+        self._on_wake = on_wake or on_open
         self._tooltip = tooltip[:127]
+        self._visible = visible
+        self._icon_added = False
         self._hwnd: int | None = None
+        self._hicon: int | None = None
+        self._owns_icon = False
         self._thread: threading.Thread | None = None
         self._nid: _NotifyIconDataW | None = None
         self._ready = threading.Event()
@@ -104,9 +121,24 @@ class TrayIcon:
         self._thread.start()
         self._ready.wait(timeout=2.0)
 
+    def set_visible(self, visible: bool) -> None:
+        self._visible = visible
+        if sys.platform != "win32" or self._nid is None or not self._hwnd:
+            return
+        try:
+            if visible and not self._icon_added:
+                self._nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP
+                ctypes.windll.shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(self._nid))
+                self._icon_added = True
+            elif not visible and self._icon_added:
+                ctypes.windll.shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(self._nid))
+                self._icon_added = False
+        except Exception:
+            pass
+
     def set_tooltip(self, text: str) -> None:
         self._tooltip = text[:127]
-        if sys.platform != "win32" or self._nid is None or not self._hwnd:
+        if sys.platform != "win32" or self._nid is None or not self._hwnd or not self._icon_added:
             return
         self._nid.szTip = self._tooltip
         self._nid.uFlags = NIF_TIP
@@ -122,6 +154,9 @@ class TrayIcon:
             if self._nid is not None:
                 ctypes.windll.shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(self._nid))
             ctypes.windll.user32.PostMessageW(self._hwnd, WM_DESTROY, 0, 0)
+            if self._owns_icon and self._hicon:
+                ctypes.windll.user32.DestroyIcon(self._hicon)
+                self._hicon = None
         except Exception:
             pass
 
@@ -134,15 +169,18 @@ class TrayIcon:
         user32.DefWindowProcW.restype = LRESULT
 
         hinst = kernel32.GetModuleHandleW(None)
-        cls_name = "FreefallTrayWindow"
+        cls_name = "OpenSkieeTrayWindow"
         wndproc_t = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
 
         def wndproc(hwnd, msg, wparam, lparam):
             if msg == WM_TRAY:
                 if lparam == WM_LBUTTONUP:
-                    self._on_toggle()
+                    self._on_open()
                 elif lparam in (WM_RBUTTONUP, WM_CONTEXTMENU):
                     self._show_menu(hwnd)
+                return 0
+            if msg == WM_WAKE_POPOVER:
+                self._on_wake()
                 return 0
             if msg == WM_DESTROY:
                 user32.PostQuitMessage(0)
@@ -156,9 +194,19 @@ class TrayIcon:
         wc.lpszClassName = cls_name
         user32.RegisterClassW(ctypes.byref(wc))
 
-        hwnd = user32.CreateWindowExW(0, cls_name, "Freefall Tray", 0, 0, 0, 0, 0, 0, 0, hinst, None)
+        hwnd = user32.CreateWindowExW(0, cls_name, "OpenSkiee Tray", 0, 0, 0, 0, 0, 0, 0, hinst, None)
         self._hwnd = hwnd
-        icon = user32.LoadIconW(None, ctypes.cast(IDI_APPLICATION, wintypes.LPCWSTR))
+        icon = None
+        icon_path = resolve_icon_path()
+        if icon_path is not None:
+            cx = user32.GetSystemMetrics(SM_CXSMICON) or 16
+            cy = user32.GetSystemMetrics(SM_CYSMICON) or 16
+            icon = user32.LoadImageW(None, str(icon_path), IMAGE_ICON, cx, cy, LR_LOADFROMFILE)
+            if icon:
+                self._owns_icon = True
+        if not icon:
+            icon = user32.LoadIconW(None, ctypes.cast(IDI_APPLICATION, wintypes.LPCWSTR))
+        self._hicon = icon
         nid = _NotifyIconDataW()
         nid.cbSize = ctypes.sizeof(_NotifyIconDataW)
         nid.hWnd = hwnd
@@ -168,7 +216,9 @@ class TrayIcon:
         nid.hIcon = icon
         nid.szTip = self._tooltip
         self._nid = nid
-        shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(nid))
+        if self._visible:
+            shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(nid))
+            self._icon_added = True
         self._ready.set()
 
         msg = wintypes.MSG()
@@ -181,30 +231,20 @@ class TrayIcon:
         user32 = ctypes.windll.user32
         menu = user32.CreatePopupMenu()
         try:
-            user32.AppendMenuW(menu, MF_STRING, CMD_SHOW, "Show / Hide Freefall")
-            user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
-            user32.AppendMenuW(menu, MF_STRING, CMD_MODE_DRY, "Mode: Dry-run (safe)")
-            user32.AppendMenuW(menu, MF_STRING, CMD_MODE_BG, "Mode: Background")
-            user32.AppendMenuW(menu, MF_STRING, CMD_MODE_GUIDE, "Mode: Guide (draw)")
-            user32.AppendMenuW(menu, MF_STRING, CMD_MODE_DRIVE, "Mode: Drive (mouse/keys)")
+            user32.AppendMenuW(menu, MF_STRING, CMD_OPEN, "Open OpenSkiee")
+            user32.AppendMenuW(menu, MF_STRING, CMD_LISTEN, "Start Listening (Ctrl+Alt+Space)")
             user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
             user32.AppendMenuW(menu, MF_STRING, CMD_STOP, "Stop Active Task")
-            user32.AppendMenuW(menu, MF_STRING, CMD_QUIT, "Quit Freefall")
+            user32.AppendMenuW(menu, MF_STRING, CMD_QUIT, "Quit OpenSkiee")
 
             pt = wintypes.POINT()
             user32.GetCursorPos(ctypes.byref(pt))
             user32.SetForegroundWindow(hwnd)
             cmd = user32.TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0, hwnd, None)
-            if cmd == CMD_SHOW:
-                self._on_toggle()
-            elif cmd == CMD_MODE_DRY:
-                self._on_mode("dry-run")
-            elif cmd == CMD_MODE_BG:
-                self._on_mode("background")
-            elif cmd == CMD_MODE_GUIDE:
-                self._on_mode("guide")
-            elif cmd == CMD_MODE_DRIVE:
-                self._on_mode("drive")
+            if cmd == CMD_OPEN:
+                self._on_open()
+            elif cmd == CMD_LISTEN:
+                self._on_listen()
             elif cmd == CMD_STOP:
                 self._on_stop()
             elif cmd == CMD_QUIT:

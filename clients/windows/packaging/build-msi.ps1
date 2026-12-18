@@ -76,6 +76,7 @@ if ($LASTEXITCODE -ne 0) { throw "compileall failed" }
 & $Python -I -B -c "import freefall, sys; print('brain', freefall.__name__, sys.version)"
 if ($LASTEXITCODE -ne 0) { throw "the bundled brain does not import" }
 Copy-Item (Join-Path $Here "freefall-brain.cmd") $Stage
+Copy-Item (Join-Path $Root "src\freefall\winapp\assets\opskiee.ico") (Join-Path $Stage "opskiee.ico")
 Copy-Item (Join-Path $Root "LICENSE") (Join-Path $Stage "LICENSE.txt")
 
 # Nothing in the package may name the checkout or the stage folder: fail the
@@ -107,7 +108,7 @@ if (-not (Test-Path (Join-Path $Tools "wix.exe"))) {
   dotnet tool install --tool-path $Tools wix --version $WixVersion
   if ($LASTEXITCODE -ne 0) { throw "cannot install WiX $WixVersion" }
 }
-$Msi = Join-Path $Out "Freefall-$Version-x64.msi"
+$Msi = Join-Path $Out "OpenSkiee-$Version-x64.msi"
 & (Join-Path $Tools "wix.exe") build (Join-Path $Here "Freefall.wxs") -arch x64 -d "Version=$Version" -d "StageDir=$Stage" -o $Msi
 if ($LASTEXITCODE -ne 0) { throw "wix build failed" }
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import sys
 from contextlib import asynccontextmanager
 
@@ -379,3 +378,352 @@ def test_rejected_guide_command_stops_later_commands_in_batch(monkeypatch):
     results = sent[-1][1]["results"]
     assert results[0]["ok"] is False and results[0]["error"] == "bad_command"
     assert results[1]["ok"] is False and "skipped" in results[1]["error"]
+
+
+def test_theme_tokens_and_buddy_state_mapping():
+    from freefall.winapp import theme
+
+    assert theme.SURFACE == "#FFFFFF"
+    assert theme.SURFACE_SUNKEN == "#F2F3F5"
+    assert theme.CANOPY == "#FF6233"
+    assert theme.POPOVER_WIDTH == 360
+
+    assert theme.buddy_state_from_task(confirming=True, listening=True) == "waiting"
+    assert theme.buddy_state_from_task(listening=True, task_state="running") == "listening"
+    assert theme.buddy_state_from_task(task_state="error") == "error"
+    assert theme.buddy_state_from_task(task_state="stopped") == "paused"
+    assert theme.buddy_state_from_task(task_state="done") == "done"
+    assert theme.buddy_state_from_task(task_state="running") == "working"
+    assert theme.buddy_state_from_task(live_on=True) == "listening"
+    assert theme.buddy_state_from_task() == "idle"
+
+    assert theme.buddy_colors("waiting") == (theme.HOLD, theme.HOLD)
+    assert theme.buddy_colors("error") == (theme.CUTAWAY, theme.CUTAWAY)
+    assert theme.buddy_colors("done") == (theme.CANOPY, theme.LANDED)
+
+    assert theme.status_display("Connected", "idle") == ("Ready", theme.LANDED)
+    assert theme.status_display("Connected", "working") == ("Working", theme.CANOPY)
+    assert theme.status_display("Connecting...", "idle") == ("Connecting", theme.HOLD)
+    assert theme.status_display("Brain unreachable", "idle") == ("Not reachable", theme.CUTAWAY)
+
+
+def test_geometry_countdown_and_answer_blocks():
+    from freefall.winapp import theme
+
+    pts = theme.drop_polygon_points(28.0, steps=10)
+    assert len(pts) == (1 + 11) * 2
+    assert pts[0] == pytest.approx(3.0) and pts[1] == pytest.approx(3.0)
+
+    rpts = theme.rounded_rect_points(0, 0, 100, 40, 10)
+    assert len(rpts) == 24
+
+    assert theme.countdown_arc_extent(10, 10) == pytest.approx(359.9)
+    assert theme.countdown_arc_extent(5, 10) == pytest.approx(179.95)
+    assert theme.countdown_arc_extent(0, 10) == 0.0
+    assert theme.countdown_arc_extent(5, 0) == 0.0
+
+    md = "## Summary\n- Open [Docs](https://example.com)\n```py\nx = 1\n```\nDone!"
+    blocks = theme.parse_answer_blocks(md)
+    assert [(b.kind, b.text) for b in blocks] == [
+        ("heading", "Summary"),
+        ("bullet", "Open Docs"),
+        ("code", "x = 1"),
+        ("paragraph", "Done!"),
+    ]
+
+
+def test_winapp_icon_asset_and_tray_resolver(monkeypatch, tmp_path):
+    from PIL import Image
+
+    from freefall.winapp import tray
+
+    icon_path = tray.resolve_icon_path()
+    assert icon_path is not None and icon_path.is_file()
+    assert icon_path.name == "opskiee.ico"
+
+    im = Image.open(icon_path)
+    sizes = set(im.info.get("sizes", []))
+    assert {(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)}.issubset(sizes)
+
+    monkeypatch.setattr(tray, "_ICON_PATH", tmp_path / "missing.ico")
+    assert tray.resolve_icon_path() is None
+
+
+def test_voice_bar_state_machine_and_drag_position():
+    from freefall.winapp.theme import VoiceBarState
+
+    bar = VoiceBarState()
+    assert not bar.visible and bar.display_text() == ""
+
+    bar.on_speech_start()
+    assert bar.visible and bar.state == "listening"
+    bar.on_transcript("scroll down")
+    assert bar.display_text() == "scroll down"
+
+    bar.on_task_state("running", "Click Send")
+    assert bar.state == "working" and bar.display_text() == "Click Send"
+
+    bar.on_takeover()
+    assert bar.paused_by_user and bar.state == "paused"
+    assert "Paused" in bar.display_text()
+
+    bar.resume()
+    assert not bar.paused_by_user and bar.state == "working"
+
+    pos = bar.remember_position(-50, 5000, 200, 80, 1920, 1080)
+    assert pos == (8, 992)
+    assert bar.position == (8, 992)
+
+
+def test_takeover_releases_keys_and_notifies_and_pre_action_point_at(monkeypatch):
+    takeovers: list[str] = []
+    draws: list[int] = []
+    released = {"n": 0}
+
+    client, _seen, sent = _drive_client(monkeypatch, [])
+    client.callbacks.on_takeover = lambda k: takeovers.append(k)
+    client.callbacks.on_draw_update = lambda: draws.append(1)
+
+    # Dry-run without live: takeover is ignored
+    client.cfg.mode = "dry-run"
+    assert client.handle_takeover("mouse") is False
+    assert takeovers == []
+
+    # Drive mode: takeover releases held keys, sends nack, and fires callback
+    client.cfg.mode = "drive"
+    monkeypatch.setattr(
+        client._executor, "release_all", lambda: released.__setitem__("n", released["n"] + 1), raising=False
+    )
+    monkeypatch.setattr(client, "_post_coro", lambda coro: coro.close())
+    assert client.handle_takeover("mouse") is True
+    assert released["n"] == 1 and takeovers == ["mouse"]
+
+    # Pre-action point_at highlight before click in _run_commands
+    client.cfg.mode = "dry-run"
+    asyncio.run(client._run_commands([{"cmd_id": "c1", "line": "click 40 25", "mode": "dry-run"}]))
+    assert any(it.kind == "point_at" and it.args["x"] == 40 and it.args["y"] == 25 for it in client.overlay.items)
+    assert draws and sent[-1][0] == "computer.command.results"
+
+
+def test_pill_lifecycle_autohide_and_pcm_level():
+    import struct
+
+    from freefall.winapp.theme import VoiceBarState, pcm_level
+
+    clock = [100.0]
+    bar = VoiceBarState(now=lambda: clock[0], auto_hide_s=1.6)
+    assert not bar.visible and bar.state == "idle"
+
+    # listening -> thinking -> working -> waiting -> done -> auto-hidden
+    bar.on_speech_start()
+    assert bar.visible and bar.state == "listening"
+    bar.on_level(0.75)
+    assert bar.level == 0.75
+
+    bar.on_task_state("thinking", "Planning...")
+    assert bar.state == "thinking" and bar.visible
+    bar.on_task_state("running", "Click Send")
+    assert bar.state == "working" and bar.visible
+    bar.state = "waiting"
+    assert bar.state == "waiting" and bar.visible
+
+    bar.on_task_state("done")
+    assert bar.state == "done" and bar.visible
+    clock[0] = 101.0
+    assert bar.tick() is False and bar.visible
+    clock[0] = 101.7
+    assert bar.tick() is True and bar.state == "idle" and not bar.visible
+
+    # stopped / cancelled hides immediately
+    bar.on_speech_start()
+    bar.on_task_state("stopped")
+    assert bar.state == "idle" and not bar.visible
+
+    # pcm_level: silence vs loud PCM16
+    assert pcm_level(b"\x00\x00" * 16) == 0.0
+    loud = struct.pack("<16h", *([4000] * 16))
+    assert 0.5 < pcm_level(loud) < 0.8
+
+
+def test_autostart_hkcu_toggle_offline():
+    from freefall.winapp.autostart import (
+        APP_VALUE_NAME,
+        RUN_KEY_PATH,
+        is_autostart_enabled,
+        set_autostart_enabled,
+    )
+
+    class MemReg:
+        def __init__(self):
+            self.store: dict[tuple[str, str], str] = {}
+
+        def get_value(self, key_path: str, name: str) -> str | None:
+            return self.store.get((key_path, name))
+
+        def set_value(self, key_path: str, name: str, value: str) -> None:
+            self.store[(key_path, name)] = value
+
+        def delete_value(self, key_path: str, name: str) -> None:
+            self.store.pop((key_path, name), None)
+
+    reg = MemReg()
+    assert is_autostart_enabled(reg) is False
+    assert set_autostart_enabled(True, command='"C:\\OpenSkiee\\pythonw.exe" -m freefall.cli app', backend=reg) is True
+    assert is_autostart_enabled(reg) is True
+    assert reg.store[(RUN_KEY_PATH, APP_VALUE_NAME)] == '"C:\\OpenSkiee\\pythonw.exe" -m freefall.cli app'
+    assert set_autostart_enabled(False, backend=reg) is False
+    assert is_autostart_enabled(reg) is False
+
+
+def test_single_instance_guard_and_wake_offline():
+    from freefall.winapp.single_instance import SingleInstanceGuard
+
+    class FakeMutex:
+        def __init__(self):
+            self.held: set[str] = set()
+            self.closed: list[int] = []
+            self.woken = 0
+            self.next_h = 100
+
+        def create_mutex(self, name: str) -> tuple[int, bool]:
+            self.next_h += 1
+            if name in self.held:
+                return self.next_h, True
+            self.held.add(name)
+            return self.next_h, False
+
+        def close_mutex(self, handle: int) -> None:
+            self.closed.append(handle)
+
+        def wake_existing(self) -> bool:
+            self.woken += 1
+            return True
+
+    backend = FakeMutex()
+    g1 = SingleInstanceGuard(backend=backend)
+    g2 = SingleInstanceGuard(backend=backend)
+    assert g1.acquire() is True
+    assert g2.acquire() is False
+    assert g2.signal_existing() is True and backend.woken == 1
+    g1.release()
+    assert len(backend.closed) == 2
+
+
+def test_onboarding_state_and_wxs_installer_config(tmp_path):
+    from pathlib import Path
+
+    from freefall.winapp.onboarding import WinAppState, load_app_state, save_app_state
+
+    p = tmp_path / "winapp-state.json"
+    s0 = load_app_state(p)
+    assert s0.onboarded is False and s0.theme_mode == "dark" and s0.show_tray_icon is True
+    save_app_state(WinAppState(onboarded=True, theme_mode="light", show_tray_icon=False, window_geometry="1100x720+10+10"), p)
+    s1 = load_app_state(p)
+    assert s1.onboarded is True and s1.theme_mode == "light" and s1.show_tray_icon is False
+    assert s1.window_geometry == "1100x720+10+10"
+
+    wxs = Path(__file__).resolve().parents[1] / "clients" / "windows" / "packaging" / "Freefall.wxs"
+    text = wxs.read_text(encoding="utf-8")
+    for token in (
+        'Name="OpenSkiee"',
+        'Scope="perUser"',
+        "LocalAppDataFolder",
+        'System="no"',
+        'Icon Id="OpenSkieeIcon"',
+        'Property Id="ARPPRODUCTICON" Value="OpenSkieeIcon"',
+        "OpenSkieeStartMenuShortcut",
+        "OpenSkieeDesktopShortcut",
+        "RemoveAutostartOnUninstall",
+    ):
+        assert token in text, token
+
+
+def test_cloud_mascot_animations_glide_and_fallback(monkeypatch, tmp_path):
+    from freefall.winapp import onboarding, secrets
+    from freefall.winapp.cloud_mascot import GlideState, cloud_motion_offsets, cloud_png_path
+
+    assert cloud_png_path() is not None and cloud_png_path().is_file()
+
+    p_listen = cloud_motion_offsets("listening", 1.0, level=0.8)
+    assert p_listen.glow_radius > 6.0 and p_listen.scale_x > 1.0
+    p_sleep = cloud_motion_offsets("sleeping", 0.0)
+    assert p_sleep.sleeping and p_sleep.blink_amt == 1.0
+    p_rm = cloud_motion_offsets("listening", 1.0, level=0.8, reduce_motion=True)
+    assert p_rm.dx == 0.0 and p_rm.dy == 0.0 and p_rm.glow_radius == 0.0
+
+    g = GlideState(glide_s=0.2, hold_s=0.4)
+    g.trigger((100.0, 500.0), (400.0, 200.0), 10.0)
+    mid = g.position(10.1)
+    assert mid is not None and 100.0 < mid[0] < 400.0
+    assert g.position(10.3) == (400.0, 200.0)
+    assert g.position(11.0) is None and not g.active
+
+    # Legacy ~/.freefall/ fallback read for state + DPAPI keys
+    legacy_s = tmp_path / "legacy_state.json"
+    new_s = tmp_path / "opskiee_state.json"
+    onboarding.save_app_state(onboarding.WinAppState(onboarded=True, theme_mode="light"), legacy_s)
+    monkeypatch.setattr(onboarding, "DEFAULT_STATE_PATH", new_s)
+    monkeypatch.setattr(onboarding, "LEGACY_STATE_PATH", legacy_s)
+    loaded = onboarding.load_app_state(new_s)
+    assert loaded.onboarded is True and loaded.theme_mode == "light"
+
+    legacy_k = tmp_path / "legacy.dpapi"
+    new_k = tmp_path / "opskiee.dpapi"
+    ks_leg = secrets.KeyStore(legacy_k, protect=lambda b: b, unprotect=lambda b: b)
+    ks_leg.save({"OPENAI_API_KEY": "sk-legacy"})
+    monkeypatch.setattr(secrets, "DEFAULT_KEYS_PATH", new_k)
+    monkeypatch.setattr(secrets, "LEGACY_KEYS_PATH", legacy_k)
+    ks_new = secrets.KeyStore(new_k, protect=lambda b: b, unprotect=lambda b: b)
+    assert ks_new.load() == {"OPENAI_API_KEY": "sk-legacy"}
+
+
+def test_theme_palette_resolution_and_pill_easing():
+    from freefall.winapp.theme import DARK_PALETTE, LIGHT_PALETTE, VoiceBarState, resolve_palette
+
+    assert resolve_palette("light") == LIGHT_PALETTE
+    assert resolve_palette("dark") == DARK_PALETTE
+    assert resolve_palette("system", system_light=lambda: True) == LIGHT_PALETTE
+    assert resolve_palette("system", system_light=lambda: False) == DARK_PALETTE
+
+    bar = VoiceBarState()
+    assert bar.show_stop is False
+    bar.hovered = True
+    assert bar.show_stop is True
+    bar.hovered = False
+    bar.on_takeover()
+    assert bar.show_stop is True
+
+    bar.on_speech_start()
+    bar.on_level(0.9)
+    bar.target_w = 220.0
+    before_w = bar.current_w
+    before_a = bar.alpha
+    before_bars = list(bar.bar_levels)
+    assert bar.step_animation(phase=2) is True
+    assert before_w < bar.current_w < 220.0
+    assert bar.alpha > before_a
+    assert bar.bar_levels != before_bars
+
+    from freefall.winapp.theme import INSTANT_COMMAND_GROUPS
+
+    all_phrases = " ".join(p for _g, rows in INSTANT_COMMAND_GROUPS for _n, p in rows)
+    assert "neeche scroll karo" in all_phrases and "chrome kholo" in all_phrases
+
+    # pulse_demo shows hint and auto-hides after ~1.6s
+    clock = [200.0]
+    pbar = VoiceBarState(now=lambda: clock[0], auto_hide_s=1.6)
+    pbar.pulse_demo("Hold Ctrl+Alt+Space")
+    assert pbar.visible and pbar.state == "done" and pbar.display_text() == "Hold Ctrl+Alt+Space"
+    clock[0] = 201.0
+    assert pbar.tick() is False and pbar.visible
+    clock[0] = 201.7
+    assert pbar.tick() is True and not pbar.visible and pbar.state == "idle"
+
+
+def test_parse_hotkey_vks():
+    from freefall.winapp.audio_win import VK_CONTROL, VK_MENU, VK_SPACE, parse_hotkey_vks
+
+    assert parse_hotkey_vks("Ctrl+Alt+Space") == (VK_CONTROL, VK_MENU, VK_SPACE)
+    assert parse_hotkey_vks("Ctrl+Shift+K") == (VK_CONTROL, 0x10, ord("K"))
+    assert parse_hotkey_vks("") == (VK_CONTROL, VK_MENU, VK_SPACE)
+

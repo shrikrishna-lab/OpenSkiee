@@ -15,7 +15,8 @@ from pathlib import Path
 from typing import Callable
 
 DPAPI_MAGIC = b"FFDPAPI1"
-DEFAULT_KEYS_PATH = Path.home() / ".freefall" / "winapp-keys.dpapi"
+DEFAULT_KEYS_PATH = Path.home() / ".opskiee" / "winapp-keys.dpapi"
+LEGACY_KEYS_PATH = Path.home() / ".freefall" / "winapp-keys.dpapi"
 
 
 class _DataBlob(ctypes.Structure):
@@ -76,9 +77,12 @@ class KeyStore:
         self._unprotect = unprotect
 
     def load(self) -> dict[str, str]:
-        if not self.path.exists():
+        src = self.path
+        if not src.exists() and self.path == DEFAULT_KEYS_PATH and LEGACY_KEYS_PATH.exists():
+            src = LEGACY_KEYS_PATH
+        if not src.exists():
             return {}
-        raw = self.path.read_bytes()
+        raw = src.read_bytes()
         if not raw.startswith(DPAPI_MAGIC):
             raise ValueError("invalid key store header")
         plain = self._unprotect(raw[len(DPAPI_MAGIC) :])

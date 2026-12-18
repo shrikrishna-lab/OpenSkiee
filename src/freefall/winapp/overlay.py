@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from ..commands import Command, parse_line
+from .cloud_mascot import CloudSpriteCache, GlideState
 
 MAX_ACTIVE_DRAWINGS = 24
 MAX_KEPT_DRAWINGS = 8
@@ -255,6 +256,9 @@ class DrawOverlayWindow:
 
         self.root = root
         self.model = model
+        self._sprites = CloudSpriteCache()
+        self._glide = GlideState()
+        self.reduce_motion = False
         self.win = tk.Toplevel(root)
         self.win.overrideredirect(True)
         self.win.attributes("-topmost", True)
@@ -297,6 +301,15 @@ class DrawOverlayWindow:
         self.canvas.delete("all")
         for it in self.model.items:
             self._draw_item(it)
+            if it.kind == "point_at" and not self.reduce_motion and not self._glide.active:
+                sw = self.root.winfo_screenwidth()
+                sh = self.root.winfo_screenheight()
+                self._glide.trigger((sw / 2.0, sh - 60.0), (float(it.args["x"]), float(it.args["y"])), time.monotonic())
+        pos = self._glide.position(time.monotonic()) if not self.reduce_motion else None
+        if pos is not None:
+            sp = self._sprites.get(30, 30)
+            if sp is not None:
+                self.canvas.create_image(int(pos[0]), int(pos[1]) - 18, image=sp, anchor="center")
 
     def _draw_item(self, it: DrawItem) -> None:
         a = it.args
@@ -346,10 +359,10 @@ class DrawOverlayWindow:
             self._tag(int(a["x"]), int(a["y"]), str(a.get("text", "")), col)
         elif it.kind == "point_at":
             x, y = int(a["x"]), int(a["y"])
-            c.create_oval(x - 16, y - 16, x + 16, y + 16, outline="#3b82f6", width=3)
-            c.create_oval(x - 4, y - 4, x + 4, y + 4, fill="#3b82f6", outline="")
+            c.create_oval(x - 16, y - 16, x + 16, y + 16, outline="#FF6233", width=3)
+            c.create_oval(x - 4, y - 4, x + 4, y + 4, fill="#FF6233", outline="")
             if a.get("label"):
-                self._tag(x + 20, y - 10, str(a["label"]), "#1d4ed8")
+                self._tag(x + 20, y - 10, str(a["label"]), "#E34A1C")
 
     def _tag(self, x: int, y: int, text: str, bg: str) -> None:
         tid = self.canvas.create_text(

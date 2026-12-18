@@ -76,12 +76,43 @@ def _configure_winmm(winmm: Any) -> Any:
     return winmm
 
 
-def hotkey_down() -> bool:
-    """True while the Push-to-Talk chord (Ctrl+Alt+Space) is held on Windows."""
+_VK_MAP = {
+    "ctrl": VK_CONTROL,
+    "control": VK_CONTROL,
+    "alt": VK_MENU,
+    "menu": VK_MENU,
+    "shift": 0x10,
+    "space": VK_SPACE,
+    "tab": 0x09,
+    "enter": 0x0D,
+    "esc": 0x1B,
+}
+
+
+def parse_hotkey_vks(hotkey: str) -> tuple[int, ...]:
+    """Parse a human-readable hotkey string (e.g. 'Ctrl+Alt+Space') to VK codes."""
+    vks: list[int] = []
+    for raw in str(hotkey or "").split("+"):
+        tok = raw.strip().lower()
+        if not tok:
+            continue
+        if tok in _VK_MAP:
+            vks.append(_VK_MAP[tok])
+        elif len(tok) == 1 and tok.isalnum():
+            vks.append(ord(tok.upper()))
+        elif tok.startswith("f") and tok[1:].isdigit():
+            fn = int(tok[1:])
+            if 1 <= fn <= 24:
+                vks.append(0x6F + fn)
+    return tuple(vks) if vks else (VK_CONTROL, VK_MENU, VK_SPACE)
+
+
+def hotkey_down(hotkey: str = "Ctrl+Alt+Space") -> bool:
+    """True while the configured Push-to-Talk chord is held on Windows."""
     if sys.platform != "win32":
         return False
     u32 = ctypes.windll.user32
-    return all((u32.GetAsyncKeyState(vk) & 0x8000) != 0 for vk in (VK_CONTROL, VK_MENU, VK_SPACE))
+    return all((u32.GetAsyncKeyState(vk) & 0x8000) != 0 for vk in parse_hotkey_vks(hotkey))
 
 
 class MicRecorder:

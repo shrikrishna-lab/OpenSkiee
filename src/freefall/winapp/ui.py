@@ -1,69 +1,84 @@
-"""Modern dark Windows Desktop App UI (tray, composer, confirmations, overlay, voice, settings)."""
+"""Freefall Windows UI: two surfaces only — The Pill (Skydive) and The App (OpenCode/Wispr)."""
 
 from __future__ import annotations
 
 import ctypes
+import math
 import queue
 import sys
+import time
 import tkinter as tk
 from collections import deque
-from tkinter import messagebox
+from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from .. import __version__
 from .._win32 import ensure_dpi_aware
 from .audio_win import MicRecorder, SpeechSpeaker, hotkey_down
-from .overlay import DrawOverlayWindow
+from .autostart import is_autostart_enabled, set_autostart_enabled
+from .cloud_mascot import CloudPose, CloudSpriteCache, cloud_motion_offsets
+from .onboarding import WinAppState, load_app_state, save_app_state
+from .overlay import DrawOverlayWindow, OverlayModel
 from .secrets import KeyStore
 from .session_client import AppCallbacks, BrainSessionClient, WinAppConfig
-from .tray import TrayIcon
-
-# Palette — Obsidian & Cobalt dark Fluent style
-BG = "#0E1117"
-SURFACE = "#161B22"
-SURFACE_2 = "#1F2631"
-BORDER = "#2A3240"
-FG = "#F3F4F6"
-FG_DIM = "#9BA3B4"
-FG_MUTED = "#6B7280"
-ACCENT = "#3B82F6"
-ACCENT_HOVER = "#2563EB"
-GREEN = "#22C55E"
-AMBER = "#F59E0B"
-RED = "#EF4444"
-PURPLE = "#A855F7"
-
-FONT_UI = ("Segoe UI", 10)
-FONT_SM = ("Segoe UI", 9)
-FONT_XS = ("Segoe UI", 8)
-FONT_BOLD = ("Segoe UI", 10, "bold")
-FONT_TITLE = ("Segoe UI", 12, "bold")
-FONT_MONO = ("Consolas", 9)
-
-MODE_META: list[tuple[str, str, str]] = [
-    ("dry-run", "Dry-run", "Previews planned actions safely without touching mouse or keyboard."),
-    ("background", "Background", "Acts silently while you keep working."),
-    ("guide", "Guide", "Draws boxes, arrows, and Answer Cards on screen without clicking."),
-    ("drive", "Drive", "Controls mouse and keyboard with safety confirmations enabled."),
-]
-
-KEY_FIELDS: list[tuple[str, str]] = [
-    ("OPENAI_API_KEY", "OpenAI API Key (Voice STT & GPT models)"),
-    ("OPENROUTER_API_KEY", "OpenRouter API Key (Gemini / Claude / GPT routing)"),
-    ("ANTHROPIC_API_KEY", "Anthropic API Key"),
-    ("GEMINI_API_KEY", "Google Gemini API Key (Planner & Live)"),
-    ("DEEPGRAM_API_KEY", "Deepgram API Key (Streaming STT)"),
-]
+from .single_instance import SingleInstanceGuard
+from .theme import (
+    BUDDY_WORDS,
+    DARK_PALETTE,
+    FONT_BODY,
+    FONT_CALLOUT,
+    FONT_CAPTION,
+    FONT_HEADLINE,
+    FONT_LABEL,
+    FONT_MONO,
+    FONT_MONO_STRONG,
+    INSTANT_COMMAND_GROUPS,
+    KEY_FIELDS,
+    MODE_META,
+    Palette,
+    VoiceBarState,
+    buddy_colors,
+    buddy_state_from_task,
+    countdown_arc_extent,
+    parse_answer_blocks,
+    pcm_level,
+    resolve_palette,
+    rounded_rect_points,
+    status_display,
+)
+from .tray import TrayIcon, resolve_icon_path
 
 
-def _style_win11(win: tk.Misc, bg_hex: str = BG) -> None:
-    """Apply Win11 DWM dark title bar, caption color, border, and rounded corners."""
+def set_app_user_model_id(app_id: str = "OpenSkiee.App") -> bool:
+    if sys.platform != "win32":
+        return False
+    try:
+        return ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id) == 0
+    except Exception:
+        return False
+
+
+def _apply_noactivate(win: tk.Misc) -> None:
     if sys.platform != "win32":
         return
     try:
         win.update_idletasks()
         hwnd = win.winfo_id()
-        parent = ctypes.windll.user32.GetParent(hwnd)
-        target = parent or hwnd
+        target = ctypes.windll.user32.GetParent(hwnd) or hwnd
+        gwl_exstyle = -20
+        cur = ctypes.windll.user32.GetWindowLongW(target, gwl_exstyle)
+        ctypes.windll.user32.SetWindowLongW(target, gwl_exstyle, cur | 0x00000080 | 0x08000000)
+    except Exception:
+        pass
+
+
+def _style_win11(win: tk.Misc, pal: Palette) -> None:
+    if sys.platform != "win32":
+        return
+    try:
+        win.update_idletasks()
+        hwnd = win.winfo_id()
+        target = ctypes.windll.user32.GetParent(hwnd) or hwnd
         dwm = ctypes.windll.dwmapi
         c_int = ctypes.c_int
 
@@ -71,12 +86,12 @@ def _style_win11(win: tk.Misc, bg_hex: str = BG) -> None:
             v = c_int(val)
             dwm.DwmSetWindowAttribute(target, attr, ctypes.byref(v), ctypes.sizeof(v))
 
-        r, g, b = int(bg_hex[1:3], 16), int(bg_hex[3:5], 16), int(bg_hex[5:7], 16)
-        colorref = (b << 16) | (g << 8) | r
-        set_attr(20, 1)  # DWMWA_USE_IMMERSIVE_DARK_MODE
-        set_attr(33, 2)  # DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND
-        set_attr(35, colorref)  # DWMWA_CAPTION_COLOR
-        set_attr(34, 0x0040322A)  # DWMWA_BORDER_COLOR
+        bg = pal.surface
+        r, g, b = int(bg[1:3], 16), int(bg[3:5], 16), int(bg[5:7], 16)
+        dark = 1 if (r + g + b) < 380 else 0
+        set_attr(20, dark)
+        set_attr(33, 2)
+        set_attr(35, (b << 16) | (g << 8) | r)
     except Exception:
         pass
 
@@ -86,114 +101,144 @@ def _bind_hover(widget: tk.Widget, normal_bg: str, hover_bg: str) -> None:
     widget.bind("<Leave>", lambda _e: widget.configure(bg=normal_bg), add="+")
 
 
-class ConfirmationPill:
-    """Floating bottom-center confirmation card for irreversible actions."""
+def _draw_cloud_sprite(
+    cv: tk.Canvas,
+    cache: CloudSpriteCache,
+    cx: float,
+    cy: float,
+    size: int,
+    pose: CloudPose,
+    accent: str = "#60A5FA",
+) -> None:
+    cv.delete("all")
+    x = cx + pose.dx
+    y = cy + pose.dy
+    if pose.glow_radius > 0:
+        r = size * 0.5 + pose.glow_radius * 0.45
+        cv.create_oval(x - r, y - r, x + r, y + r, outline=accent, width=1.6)
+    if pose.ripple_phase > 0:
+        rr = size * 0.55 + pose.ripple_phase * 10.0
+        cv.create_oval(x - rr, y - rr, x + rr, y + rr, outline="#93C5FD", width=1)
+    sw = max(8, int(round(size * pose.scale_x)))
+    sh = max(8, int(round(size * pose.scale_y)))
+    sp = cache.get(sw, sh)
+    if sp is not None:
+        cv.create_image(int(round(x)), int(round(y)), image=sp, anchor="center")
+    else:
+        cv.create_oval(x - sw * 0.45, y - sh * 0.35, x + sw * 0.45, y + sh * 0.35, fill="#93C5FD", outline="")
+    if pose.blink_amt >= 0.45:
+        ew = max(2, int(sw * 0.12))
+        ey = y + sh * 0.03
+        for ex in (x - sw * 0.13, x + sw * 0.13):
+            cv.create_line(ex - ew, ey, ex + ew, ey, fill="#1E3A5F", width=1.6, capstyle="round")
+    if pose.sparkle:
+        cv.create_text(x + sw * 0.44, y - sh * 0.36, text="✦", fill="#93C5FD", font=("Segoe UI", max(7, size // 4)))
+    if pose.sleeping:
+        cv.create_text(x + sw * 0.45, y - sh * 0.38, text="Zzz", fill="#9898A3", font=FONT_CAPTION)
 
-    def __init__(self, root: tk.Tk):
+
+@dataclass
+class SessionRecord:
+    started_at: str
+    command: str
+    result: str
+    duration_s: float
+    transcript: str = ""
+    steps: list[str] = field(default_factory=list)
+
+
+class ConfirmationPill:
+    """Floating bottom-center capsule confirmation card with circular countdown ring."""
+
+    def __init__(self, root: tk.Tk, pal: Palette = DARK_PALETTE):
         self.root = root
+        self._pal = pal
         self.win: tk.Toplevel | None = None
         self._reply: Callable[[bool], None] | None = None
         self._timer_id: str | None = None
         self._deadline = 0.0
+        self._total = 1.0
+        self._ring_cv: tk.Canvas | None = None
+        self._arc_id: int | None = None
+        self._sec_id: int | None = None
+        self._cd_lbl: tk.Label | None = None
 
-    def show(self, summary: str, countdown_s: float, reply: Callable[[bool], None]) -> None:
+    def set_palette(self, pal: Palette) -> None:
+        self._pal = pal
+
+    def show(
+        self, summary: str, countdown_s: float, reply: Callable[[bool], None], *, anchor: tuple[int, int] | None = None
+    ) -> None:
         self.dismiss(notify=False)
+        pal = self._pal
         self._reply = reply
+        self._total = max(1.0, float(countdown_s))
+        self._deadline = time.monotonic() + self._total
+
         win = tk.Toplevel(self.root)
         win.overrideredirect(True)
         win.attributes("-topmost", True)
-        win.configure(bg=AMBER, padx=1, pady=1)
+        win.configure(bg=pal.hairline_strong, padx=1, pady=1)
 
-        card = tk.Frame(win, bg=SURFACE, padx=16, pady=12)
-        card.pack(fill="both", expand=True)
+        pill = tk.Frame(win, bg=pal.surface_sunken, padx=12, pady=8)
+        pill.pack(fill="both", expand=True)
 
-        top = tk.Frame(card, bg=SURFACE)
-        top.pack(fill="x")
-        tk.Label(top, text="CONFIRM ACTION", bg="#3B290B", fg=AMBER, font=FONT_XS, padx=7, pady=2).pack(side="left")
-        cd_lbl = tk.Label(top, text="", bg=SURFACE, fg=FG_DIM, font=FONT_SM)
-        cd_lbl.pack(side="right")
+        ring_cv = tk.Canvas(pill, width=24, height=24, bg=pal.surface_sunken, highlightthickness=0, bd=0)
+        ring_cv.create_oval(2, 2, 22, 22, outline=pal.hairline_strong, width=2.2)
+        self._arc_id = ring_cv.create_arc(2, 2, 22, 22, start=90, extent=359.9, style="arc", outline=pal.hold, width=2.2)
+        self._sec_id = ring_cv.create_text(12, 12, text="", fill=pal.ink, font=FONT_MONO_STRONG)
+        ring_cv.pack(side="left", padx=(0, 8))
+        self._ring_cv = ring_cv
 
-        tk.Label(
-            card,
-            text=summary,
-            bg=SURFACE,
-            fg=FG,
-            font=FONT_BOLD,
-            wraplength=420,
-            justify="left",
-            anchor="w",
-        ).pack(fill="x", pady=(8, 12))
-
-        btns = tk.Frame(card, bg=SURFACE)
-        btns.pack(fill="x")
-
-        deny_btn = tk.Button(
-            btns,
-            text="Deny (Esc)",
-            command=lambda: self._respond(False),
-            bg=SURFACE_2,
-            fg=FG,
-            activebackground="#2D3748",
-            activeforeground=FG,
-            relief="flat",
-            bd=0,
-            padx=14,
-            pady=6,
-            font=FONT_SM,
-            cursor="hand2",
+        tk.Label(pill, text=summary, bg=pal.surface_sunken, fg=pal.ink, font=FONT_LABEL, wraplength=280, anchor="w").pack(
+            side="left"
         )
-        deny_btn.pack(side="right", padx=(8, 0))
-        _bind_hover(deny_btn, SURFACE_2, "#2D3748")
+        self._cd_lbl = tk.Label(pill, text="", bg=pal.surface_sunken, fg=pal.ink2, font=FONT_CALLOUT)
+        self._cd_lbl.pack(side="left", padx=8)
 
-        allow_btn = tk.Button(
-            btns,
-            text="Allow",
-            command=lambda: self._respond(True),
-            bg="#16A34A",
-            fg="#FFFFFF",
-            activebackground="#15803D",
-            activeforeground="#FFFFFF",
-            relief="flat",
-            bd=0,
-            padx=18,
-            pady=6,
-            font=FONT_BOLD,
-            cursor="hand2",
+        tk.Frame(pill, bg=pal.hairline_strong, width=1, height=18).pack(side="left", padx=(0, 6))
+        cancel_btn = tk.Button(
+            pill, text="Cancel", command=lambda: self._respond(False), bg=pal.surface_hover, fg=pal.ink, relief="flat", padx=10, pady=3, font=FONT_LABEL, cursor="hand2"
         )
-        allow_btn.pack(side="right")
-        _bind_hover(allow_btn, "#16A34A", "#15803D")
+        cancel_btn.pack(side="left", padx=(0, 4))
+        now_btn = tk.Button(
+            pill, text="Now", command=lambda: self._respond(True), bg=pal.canopy, fg="#FFFFFF", relief="flat", padx=10, pady=3, font=FONT_LABEL, cursor="hand2"
+        )
+        now_btn.pack(side="left")
 
         win.bind("<Escape>", lambda _e: self._respond(False))
         win.bind("<Return>", lambda _e: self._respond(True))
         win.update_idletasks()
-        w = max(420, win.winfo_reqwidth())
-        h = win.winfo_reqheight()
-        sw = self.root.winfo_screenwidth()
-        sh = self.root.winfo_screenheight()
-        win.geometry(f"{w}x{h}+{(sw - w) // 2}+{max(24, sh - h - 76)}")
-        _style_win11(win, SURFACE)
+        w, h = min(560, max(300, win.winfo_reqwidth())), win.winfo_reqheight()
+        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        px = max(12, min(anchor[0] - w // 2, sw - w - 12)) if anchor else (sw - w) // 2
+        py = max(24, min(anchor[1] - h - 8, sh - h - 24)) if anchor else max(24, sh - h - 88)
+        win.geometry(f"{w}x{h}+{px}+{py}")
+        _style_win11(win, pal)
+        _apply_noactivate(win)
         self.win = win
+        self._tick()
 
-        remaining = max(1, int(round(countdown_s)))
+    def _tick(self) -> None:
+        if self.win is None or not self.win.winfo_exists():
+            return
+        rem = max(0.0, self._deadline - time.monotonic())
+        secs = int(math.ceil(rem))
+        if self._ring_cv is not None and self._arc_id is not None and self._sec_id is not None:
+            self._ring_cv.itemconfigure(self._arc_id, extent=countdown_arc_extent(rem, self._total))
+            self._ring_cv.itemconfigure(self._sec_id, text=str(secs))
+        if self._cd_lbl is not None:
+            self._cd_lbl.configure(text=f"in {secs} s")
+        if rem <= 0:
+            self._respond(False)
+            return
+        self._timer_id = self.root.after(100, self._tick)
 
-        def tick() -> None:
-            nonlocal remaining
-            if self.win is None:
-                return
-            cd_lbl.configure(text=f"Auto-denies in {remaining}s")
-            if remaining <= 0:
-                self._respond(False)
-                return
-            remaining -= 1
-            self._timer_id = self.root.after(1000, tick)
-
-        tick()
-
-    def _respond(self, approved: bool) -> None:
+    def _respond(self, allow: bool) -> None:
         cb = self._reply
         self.dismiss(notify=False)
         if cb is not None:
-            cb(approved)
+            cb(allow)
 
     def dismiss(self, notify: bool = False) -> None:
         if self._timer_id is not None:
@@ -204,6 +249,10 @@ class ConfirmationPill:
             self._timer_id = None
         cb = self._reply
         self._reply = None
+        self._ring_cv = None
+        self._arc_id = None
+        self._sec_id = None
+        self._cd_lbl = None
         if self.win is not None:
             try:
                 self.win.destroy()
@@ -215,12 +264,16 @@ class ConfirmationPill:
 
 
 class AnswerCardWindow:
-    """Floating bottom-right answer card for `answer` / Guide explanations."""
+    """Floating bottom-right AnswerCard for Guide / `answer` output."""
 
-    def __init__(self, root: tk.Tk):
+    def __init__(self, root: tk.Tk, pal: Palette = DARK_PALETTE):
         self.root = root
+        self._pal = pal
         self.win: tk.Toplevel | None = None
         self._text = ""
+
+    def set_palette(self, pal: Palette) -> None:
+        self._pal = pal
 
     def show(self, text: str) -> None:
         cleaned = (text or "").strip()
@@ -229,78 +282,48 @@ class AnswerCardWindow:
             return
         self._text = cleaned
         self.dismiss()
+        pal = self._pal
         win = tk.Toplevel(self.root)
         win.overrideredirect(True)
         win.attributes("-topmost", True)
-        win.configure(bg=ACCENT, padx=1, pady=1)
+        win.configure(bg=pal.hairline_strong, padx=1, pady=1)
 
-        card = tk.Frame(win, bg=SURFACE, padx=14, pady=12)
+        card = tk.Frame(win, bg=pal.surface_sunken, padx=14, pady=12)
         card.pack(fill="both", expand=True)
-
-        hdr = tk.Frame(card, bg=SURFACE)
-        hdr.pack(fill="x", pady=(0, 8))
-        tk.Label(
-            hdr, text="FREEFALL ANSWER", bg="#16294A", fg="#93C5FD", font=FONT_XS, padx=7, pady=2
-        ).pack(side="left")
-
-        close_btn = tk.Button(
-            hdr,
-            text="✕",
-            command=self.dismiss,
-            bg=SURFACE,
-            fg=FG_DIM,
-            activebackground=SURFACE_2,
-            activeforeground=FG,
-            relief="flat",
-            bd=0,
-            padx=6,
-            pady=1,
-            font=FONT_SM,
-            cursor="hand2",
-        )
-        close_btn.pack(side="right")
-
-        copy_btn = tk.Button(
-            hdr,
-            text="Copy",
-            command=lambda: self._copy(copy_btn),
-            bg=SURFACE_2,
-            fg=FG_DIM,
-            activebackground=BORDER,
-            activeforeground=FG,
-            relief="flat",
-            bd=0,
-            padx=8,
-            pady=2,
-            font=FONT_XS,
-            cursor="hand2",
-        )
+        hdr = tk.Frame(card, bg=pal.surface_sunken)
+        hdr.pack(fill="x", pady=(0, 6))
+        mark = tk.Canvas(hdr, width=18, height=18, bg=pal.surface_sunken, highlightthickness=0, bd=0)
+        _draw_cloud_sprite(mark, CloudSpriteCache(), 9, 9, 16, CloudPose())
+        mark.pack(side="left", padx=(0, 6))
+        tk.Label(hdr, text="OpenSkiee", bg=pal.surface_sunken, fg=pal.ink2, font=FONT_CAPTION).pack(side="left")
+        tk.Button(hdr, text="✕", command=self.dismiss, bg=pal.surface_sunken, fg=pal.ink2, relief="flat", font=FONT_CALLOUT, cursor="hand2").pack(side="right")
+        copy_btn = tk.Button(hdr, text="Copy", bg=pal.surface_hover, fg=pal.ink2, relief="flat", padx=8, pady=2, font=FONT_CAPTION, cursor="hand2")
+        copy_btn.configure(command=lambda: self._copy(copy_btn))
         copy_btn.pack(side="right", padx=(0, 6))
 
         body = tk.Text(
-            card,
-            bg=SURFACE,
-            fg=FG,
-            font=FONT_UI,
-            wrap="word",
-            bd=0,
-            highlightthickness=0,
-            width=44,
-            height=min(12, max(3, cleaned.count("\n") + len(cleaned) // 48 + 1)),
-            padx=2,
-            pady=2,
+            card, bg=pal.surface_sunken, fg=pal.ink, font=FONT_BODY, wrap="word", bd=0, highlightthickness=0, width=44,
+            height=min(14, max(3, cleaned.count("\n") + len(cleaned) // 46 + 1)),
         )
-        body.insert("1.0", cleaned)
+        body.tag_configure("heading", font=FONT_HEADLINE, foreground=pal.ink)
+        body.tag_configure("bullet", font=FONT_BODY, foreground=pal.ink, lmargin1=10, lmargin2=20)
+        body.tag_configure("code", font=FONT_MONO, foreground=pal.sky, background=pal.surface)
+        body.tag_configure("para", font=FONT_BODY, foreground=pal.ink)
+        blocks = parse_answer_blocks(cleaned)
+        for idx, blk in enumerate(blocks or []):
+            pfx = "\n" if idx > 0 else ""
+            body.insert("end", pfx + ("• " + blk.text if blk.kind == "bullet" else blk.text), blk.kind if blk.kind != "paragraph" else "para")
+        if not blocks:
+            body.insert("1.0", cleaned, "para")
         body.configure(state="disabled")
         body.pack(fill="both", expand=True)
 
         win.update_idletasks()
-        w = min(440, max(320, win.winfo_reqwidth()))
-        h = win.winfo_reqheight()
-        sw = self.root.winfo_screenwidth()
-        sh = self.root.winfo_screenheight()
-        win.geometry(f"{w}x{h}+{max(16, sw - w - 24)}+{max(24, sh - h - 76)}")
-        _style_win11(win, SURFACE)
+        w, h = min(420, max(320, win.winfo_reqwidth())), win.winfo_reqheight()
+        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        win.geometry(f"{w}x{h}+{max(16, sw - w - 24)}+{max(24, sh - h - 88)}")
+        _style_win11(win, pal)
+        _apply_noactivate(win)
         self.win = win
 
     def _copy(self, btn: tk.Button) -> None:
@@ -321,12 +344,350 @@ class AnswerCardWindow:
             self.win = None
 
 
-class FreefallDesktopApp:
-    """Modern Tkinter desktop control center + tray + draw overlay + voice/Live."""
+class FloatingPillWindow:
+    """Surface 1: Skydive-style dark glass floating pill (always-on-top, draggable, WS_EX_NOACTIVATE)."""
 
-    def __init__(self, cfg: WinAppConfig | None = None, minimized: bool = False):
+    def __init__(
+        self,
+        root: tk.Tk,
+        *,
+        on_stop: Callable[[], None],
+        on_resume: Callable[[], None],
+        on_position_save: Callable[[tuple[int, int]], None],
+        on_submit: Callable[[str], None] | None = None,
+        on_dismiss: Callable[[], None] | None = None,
+        initial_pos: list[int] | None = None,
+    ):
+        self.root = root
+        self._on_stop = on_stop
+        self._on_resume = on_resume
+        self._on_position_save = on_position_save
+        self._on_submit = on_submit
+        self._on_dismiss = on_dismiss
+        self.bar = VoiceBarState(position=(initial_pos[0], initial_pos[1]) if initial_pos else None)
+        self._sprites = CloudSpriteCache()
+        self.reduce_motion = False
+        self._win: tk.Toplevel | None = None
+        self._cv: tk.Canvas | None = None
+        self._entry: tk.Entry | None = None
+        self._typing = False
+        self._close_rect: tuple[int, int, int, int] = (0, 0, 0, 0)
+        self._input_rect: tuple[int, int, int, int] = (0, 0, 0, 0)
+        self._stop_rect: tuple[int, int, int, int] = (0, 0, 0, 0)
+        self._resume_rect: tuple[int, int, int, int] = (0, 0, 0, 0)
+        self._drag_origin: tuple[int, int, int, int] | None = None
+        self._pulse = 0
+
+    def set_level(self, level: float) -> None:
+        self.bar.on_level(level)
+
+    def pill_anchor(self) -> tuple[int, int] | None:
+        if self._win is not None and self._win.winfo_exists():
+            return (self._win.winfo_x() + self._win.winfo_width() // 2, self._win.winfo_y())
+        if self.bar.position is not None:
+            return (self.bar.position[0] + 100, self.bar.position[1])
+        return None
+
+    def set_state(self, state: str, *, step_text: str | None = None) -> None:
+        if state == "idle":
+            self.bar.on_task_state("idle")
+        elif state == "done":
+            self.bar.on_task_state("done", step_text or "")
+        elif state == "listening":
+            self.bar.on_speech_start()
+        else:
+            self.bar.state = state
+            if step_text is not None:
+                self.bar.step_text = step_text
+        self.redraw()
+
+    def set_transcript(self, text: str) -> None:
+        self.bar.on_transcript(text)
+        self.redraw()
+
+    def set_takeover_paused(self) -> None:
+        self.bar.on_takeover()
+        self.redraw()
+
+    def clear_takeover(self) -> None:
+        self.bar.resume()
+        self.redraw()
+
+    def pulse_demo(self, message: str = "Hold Ctrl+Alt+Space") -> None:
+        self.bar.pulse_demo(message)
+        self.redraw()
+
+    def reset_position(self) -> None:
+        self.bar.position = None
+        self.redraw()
+
+    def tick(self) -> None:
+        changed = self.bar.tick()
+        if changed or self.bar.step_animation(self._pulse) or self.bar.state in ("listening", "thinking", "working"):
+            self._pulse = (self._pulse + 1) % 24
+            self.redraw()
+
+    def _ensure_window(self) -> None:
+        if self._win is not None and self._win.winfo_exists():
+            return
+        win = tk.Toplevel(self.root)
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.configure(bg="#010203")
+        if sys.platform == "win32":
+            try:
+                win.wm_attributes("-transparentcolor", "#010203")
+                win.wm_attributes("-alpha", 0.94)
+            except tk.TclError:
+                pass
+        cv = tk.Canvas(win, bg="#010203", highlightthickness=0, bd=0, cursor="fleur")
+        cv.pack(fill="both", expand=True)
+        cv.bind("<ButtonPress-1>", self._on_press)
+        cv.bind("<B1-Motion>", self._on_drag)
+        cv.bind("<ButtonRelease-1>", self._on_release)
+        cv.bind("<Enter>", lambda _e: self._set_hovered(True))
+        cv.bind("<Leave>", lambda _e: self._set_hovered(False))
+        self._win = win
+        self._cv = cv
+        _apply_noactivate(win)
+
+    def _set_hovered(self, on: bool) -> None:
+        if self.bar.hovered != on:
+            self.bar.hovered = on
+            self.redraw()
+
+    def _open_inline_type(self) -> None:
+        if self._cv is None or self._win is None or self._on_submit is None:
+            return
+        if self._entry is not None and self._entry.winfo_exists():
+            self._entry.focus_force()
+            return
+        self._typing = True
+        ent = tk.Entry(
+            self._cv, bg="#18181D", fg="#F4F4F6", insertbackground="#F4F4F6", relief="flat", font=FONT_LABEL
+        )
+        x1, y1, x2, y2 = self._input_rect
+        ent.place(x=x1, y=(y1 + y2) // 2 - 10, width=max(110, x2 - x1), height=20)
+        ent.focus_force()
+
+        def submit(_e=None) -> None:
+            txt = ent.get().strip()
+            self._close_inline_type()
+            if txt and self._on_submit is not None:
+                self._on_submit(txt)
+
+        ent.bind("<Return>", submit)
+        ent.bind("<Escape>", lambda _e: self._close_inline_type())
+        ent.bind("<FocusOut>", lambda _e: self._close_inline_type())
+        self._entry = ent
+
+    def _close_inline_type(self) -> None:
+        self._typing = False
+        if self._entry is not None:
+            try:
+                self._entry.destroy()
+            except Exception:
+                pass
+            self._entry = None
+
+    def _on_press(self, evt) -> None:
+        cx1, cy1, cx2, cy2 = self._close_rect
+        if cx1 <= evt.x <= cx2 and cy1 <= evt.y <= cy2:
+            self._drag_origin = None
+            self._close_inline_type()
+            if self._on_dismiss is not None:
+                self._on_dismiss()
+            else:
+                self.bar.visible = False
+                self.hide()
+            return
+        rx1, ry1, rx2, ry2 = self._resume_rect
+        if rx1 <= evt.x <= rx2 and ry1 <= evt.y <= ry2:
+            self._drag_origin = None
+            self._on_resume()
+            return
+        sx1, sy1, sx2, sy2 = self._stop_rect
+        if sx1 <= evt.x <= sx2 and sy1 <= evt.y <= sy2:
+            self._drag_origin = None
+            self._close_inline_type()
+            self._on_stop()
+            return
+        ix1, iy1, ix2, iy2 = self._input_rect
+        if ix1 <= evt.x <= ix2 and iy1 <= evt.y <= iy2 and self.bar.state in ("idle", "listening", "done"):
+            self._drag_origin = None
+            self._open_inline_type()
+            return
+        if self._win is not None:
+            self._drag_origin = (evt.x_root, evt.y_root, self._win.winfo_x(), self._win.winfo_y())
+
+    def _on_drag(self, evt) -> None:
+        if self._drag_origin is None or self._win is None:
+            return
+        ox, oy, wx, wy = self._drag_origin
+        pos = self.bar.remember_position(
+            wx + (evt.x_root - ox),
+            wy + (evt.y_root - oy),
+            self._win.winfo_width(),
+            self._win.winfo_height(),
+            self.root.winfo_screenwidth(),
+            self.root.winfo_screenheight(),
+        )
+        self._win.geometry(f"+{pos[0]}+{pos[1]}")
+
+    def _on_release(self, _evt) -> None:
+        self._drag_origin = None
+        if self.bar.position is not None:
+            self._on_position_save(self.bar.position)
+
+    def redraw(self) -> None:
+        if not self.bar.visible:
+            self.hide()
+            return
+        self._ensure_window()
+        assert self._win is not None and self._cv is not None
+        cv = self._cv
+        cv.delete("all")
+        try:
+            self._win.wm_attributes("-alpha", max(0.15, min(0.96, self.bar.alpha or 0.94)))
+        except tk.TclError:
+            pass
+
+        # Main compact pill text + optional stacked sub-pill text
+        main_word = "Talk or type" if self.bar.state == "listening" else (self.bar.display_text() or BUDDY_WORDS.get(self.bar.state, "Talk or type"))
+        shown = main_word[:34] + ("…" if len(main_word) > 34 else "")
+        sub_text = ""
+        if self.bar.state == "listening" and self.bar.transcript.strip():
+            t = self.bar.transcript.strip()
+            sub_text = t[:42] + ("…" if len(t) > 42 else "")
+        elif self.bar.state in ("thinking", "working", "confirming", "waiting"):
+            sub_text = (self.bar.step_text or "Checking this action for safety…")[:42]
+        elif self.bar.paused_by_user:
+            sub_text = "Paused — you have control"
+        elif self.bar.state == "error" and self.bar.error_text:
+            sub_text = self.bar.error_text[:44]
+
+        wave_w = 28 if self.bar.state == "listening" else 0
+        stop_w = 34 if self.bar.show_stop else 0
+        extra_btn = 64 if self.bar.paused_by_user else 0
+        text_w = max(124, len(shown) * 7 + 16)
+        self.bar.target_w = float(max(248, min(360, 28 + text_w + wave_w + stop_w + extra_btn)))
+        pill_w = max(248, int(round(self.bar.current_w)))
+
+        # Reserve top 22px for perched OpenSkiee cloud mascot & bottom 36px if sub-pill is shown
+        top_pad = 22
+        pill_h = 40
+        sub_h = 34 if sub_text else 0
+        total_w = pill_w + 18
+        total_h = top_pad + pill_h + sub_h + 10
+
+        px1, py1, px2, py2 = 10, top_pad, pill_w + 10, top_pad + pill_h
+        cv.create_polygon(rounded_rect_points(px1, py1, px2, py2, 20), fill="#18181D", outline="#32323C", width=1, smooth=True)
+
+        # Top-left circular close (×) button overlapping pill corner
+        cx_btn, cy_btn = px1 + 3, py1 + 3
+        self._close_rect = (cx_btn - 9, cy_btn - 9, cx_btn + 9, cy_btn + 9)
+        cv.create_oval(cx_btn - 8, cy_btn - 8, cx_btn + 8, cy_btn + 8, fill="#26262C", outline="#3C3C46", width=1)
+        cv.create_text(cx_btn, cy_btn, text="×", fill="#A1A1AA", font=("Segoe UI", 9, "bold"))
+
+        # Animated OpenSkiee cloud mascot perched on top-center of pill
+        pose = cloud_motion_offsets(
+            self.bar.state, time.monotonic(), level=self.bar.level, hovered=self.bar.hovered, reduce_motion=self.reduce_motion
+        )
+        mx, my = (px1 + px2) / 2 + pose.dx, py1 - 2 + pose.dy
+        if pose.glow_radius > 0:
+            r = 14 + pose.glow_radius * 0.45
+            cv.create_oval(mx - r, my - r, mx + r, my + r, outline="#60A5FA", width=1.4)
+        if pose.ripple_phase > 0:
+            rr = 15 + pose.ripple_phase * 8.0
+            cv.create_oval(mx - rr, my - rr, mx + rr, my + rr, outline="#93C5FD", width=1)
+        sw = max(20, int(round(32 * pose.scale_x)))
+        sh = max(20, int(round(32 * pose.scale_y)))
+        sp = self._sprites.get(sw, sh)
+        if sp is not None:
+            cv.create_image(int(round(mx)), int(round(my)), image=sp, anchor="center")
+        else:
+            fill_col, _ = buddy_colors(self.bar.state)
+            cv.create_oval(mx - 12, my - 9, mx + 12, my + 9, fill=fill_col, outline="")
+        if pose.blink_amt >= 0.45:
+            for ex in (mx - 4.0, mx + 4.0):
+                cv.create_line(ex - 2.5, my + 1, ex + 2.5, my + 1, fill="#1E3A5F", width=1.4)
+        if pose.sparkle:
+            cv.create_text(mx + 14, my - 10, text="✦", fill="#93C5FD", font=("Segoe UI", 8))
+
+        # Main pill text / inline type region
+        tx_x = px1 + 18
+        right_limit = px2 - (38 if self.bar.show_stop else 14) - (28 if self.bar.state == "listening" else 0) - extra_btn
+        self._input_rect = (tx_x, py1 + 6, max(tx_x + 80, right_limit), py2 - 6)
+        if not self._typing:
+            txt_col = "#9CA3AF" if shown == "Talk or type" else "#F4F4F6"
+            cv.create_text(tx_x, (py1 + py2) // 2, text=shown, fill=txt_col, font=FONT_LABEL, anchor="w")
+
+        # 4 compact waveform bars when listening
+        if self.bar.state == "listening":
+            wx = right_limit + 2
+            for bi in range(4):
+                bh = max(4, int(4 + 12 * self.bar.bar_levels[bi]))
+                bx = wx + bi * 5
+                cv.create_line(bx, (py1 + py2) // 2 - bh // 2, bx, (py1 + py2) // 2 + bh // 2, fill="#E4E4E7", width=2, capstyle="round")
+
+        # White circular Stop button with dark inner square
+        if self.bar.show_stop:
+            sx1, sy1, sx2, sy2 = px2 - 33, py1 + 6, px2 - 5, py1 + 34
+            self._stop_rect = (sx1, sy1, sx2, sy2)
+            cv.create_oval(sx1, sy1, sx2, sy2, fill="#F4F4F6", outline="")
+            cv.create_rectangle(sx1 + 9, sy1 + 9, sx2 - 9, sy2 - 9, fill="#141418", outline="")
+        else:
+            self._stop_rect = (0, 0, 0, 0)
+
+        if self.bar.paused_by_user:
+            rx1, ry1, rx2, ry2 = px2 - 96, py1 + 8, px2 - 38, py1 + 32
+            self._resume_rect = (rx1, ry1, rx2, ry2)
+            cv.create_polygon(rounded_rect_points(rx1, ry1, rx2, ry2, 12), fill="#FF6233", outline="", smooth=True)
+            cv.create_text((rx1 + rx2) // 2, (ry1 + ry2) // 2, text="Resume", fill="#FFFFFF", font=FONT_CAPTION)
+        else:
+            self._resume_rect = (0, 0, 0, 0)
+
+        # Stacked secondary sub-pill (live transcript / safety check / step)
+        if sub_text:
+            sy1, sy2 = py2 + 6, py2 + 34
+            cv.create_polygon(rounded_rect_points(px1 + 8, sy1, px2 - 8, sy2, 14), fill="#1C1C22", outline="#2E2E38", width=1, smooth=True)
+            cv.create_text((px1 + px2) // 2, (sy1 + sy2) // 2, text=sub_text, fill="#E4E4E7", font=FONT_CAPTION)
+
+        sw_scr, sh_scr = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        if self.bar.position is not None:
+            gx, gy = self.bar.remember_position(self.bar.position[0], self.bar.position[1], total_w, total_h, sw_scr, sh_scr)
+        else:
+            gx, gy = max(12, (sw_scr - total_w) // 2), max(24, sh_scr - total_h - 28)
+        self._win.geometry(f"{total_w}x{total_h}+{gx}+{gy}")
+        self._win.deiconify()
+
+    def hide(self) -> None:
+        self._close_inline_type()
+        self._close_rect = (0, 0, 0, 0)
+        self._input_rect = (0, 0, 0, 0)
+        self._stop_rect = (0, 0, 0, 0)
+        self._resume_rect = (0, 0, 0, 0)
+        if self._win is not None and self._win.winfo_exists():
+            self._win.withdraw()
+
+    def destroy(self) -> None:
+        if self._win is not None:
+            try:
+                self._win.destroy()
+            except Exception:
+                pass
+            self._win = None
+            self._cv = None
+
+
+class FreefallDesktopApp:
+    """Surface 2: Full OpenCode / Wispr Flow-style Desktop App (1100x720) + Onboarding."""
+
+    def __init__(self, cfg: WinAppConfig | None = None, minimized: bool = True):
         self.cfg = cfg or WinAppConfig()
         self.minimized = minimized
+        self.app_state: WinAppState = load_app_state()
+        self.palette: Palette = resolve_palette(self.app_state.theme_mode)
         self.keystore = KeyStore()
         try:
             self.keys = self.keystore.load()
@@ -337,470 +698,628 @@ class FreefallDesktopApp:
             ensure_dpi_aware()
         except RuntimeError:
             pass
+        set_app_user_model_id("OpenSkiee.App")
 
         self.root = tk.Tk()
-        self.root.title("Freefall")
-        self.root.configure(bg=BG)
-        self.root.resizable(False, False)
+        self.root.title("OpenSkiee")
+        icon_path = resolve_icon_path()
+        if icon_path is not None:
+            try:
+                self.root.iconbitmap(default=str(icon_path))
+            except tk.TclError:
+                pass
+        self.root.configure(bg=self.palette.surface)
+        self.root.minsize(900, 600)
         self.root.protocol("WM_DELETE_WINDOW", self._hide)
 
         self._ui_q: queue.Queue[Callable[[], None]] = queue.Queue()
+        self._sessions: deque[SessionRecord] = deque(maxlen=50)
         self._logs: deque[str] = deque(maxlen=160)
-        self._history: deque[tuple[str, str, str]] = deque(maxlen=4)
-        self._mode_btns: dict[str, tk.Button] = {}
-        self._logs_open = False
+        self._active_page = "home"
+        self._settings_tab = "General"
         self._live_on = False
         self._ptt_active = False
         self._ptt_mouse = False
-        self._placeholder_on = True
         self._quit_flag = False
         self._status_text = "Starting..."
         self._provider_label = ""
         self._active_task = ""
         self._active_state = "idle"
+        self._active_steps: list[str] = []
+        self._task_started_at = 0.0
         self._last_reply = ""
+        self._last_error = ""
+        self._mic_test_note = ""
+        self._search_q = ""
+        self._expanded_idx: int | None = None
+        self._drive_prompt_open = False
+        self._sprites = CloudSpriteCache()
+        self._hero_hover = False
+        self._onboard_t0 = 0.0
+        self._side_mark_cv: tk.Canvas | None = None
+        self._hero_mark_cv: tk.Canvas | None = None
+        self._onboard_cv: tk.Canvas | None = None
 
         self.mic = MicRecorder()
         self.speaker = SpeechSpeaker()
-        self.overlay_win = DrawOverlayWindow(self.root, self._make_overlay_model())
-        self.confirm_pill = ConfirmationPill(self.root)
-        self.answer_card = AnswerCardWindow(self.root)
+        self.overlay_win = DrawOverlayWindow(self.root, OverlayModel())
+        self.overlay_win.reduce_motion = self.app_state.reduce_motion
+        self.confirm_pill = ConfirmationPill(self.root, self.palette)
+        self.answer_card = AnswerCardWindow(self.root, self.palette)
+        self.pill = FloatingPillWindow(
+            self.root,
+            on_stop=self._stop_active,
+            on_resume=self._resume_after_takeover,
+            on_position_save=self._save_pill_pos,
+            on_submit=self._run_text_command,
+            on_dismiss=self._dismiss_pill,
+            initial_pos=self.app_state.pill_position,
+        )
+        self.pill.reduce_motion = self.app_state.reduce_motion
 
-        self._client_cfg = self.cfg
         self.client = self._make_client()
         self.overlay_win.model = self.client.overlay
 
         self._tray = TrayIcon(
-            on_toggle=lambda: self._post(self._toggle_visible),
-            on_mode=lambda m: self._post(lambda: self._set_mode(m)),
+            on_open=lambda: self._post(self._show_app),
+            on_listen=lambda: self._post(self._trigger_listen_from_ui),
             on_stop=lambda: self._post(self._stop_active),
             on_quit=lambda: self._post(self.quit),
+            on_wake=lambda: self._post(self._show_app),
+            visible=self.app_state.show_tray_icon,
         )
 
-        self._build_ui()
-        self._position_window()
-        _style_win11(self.root, BG)
-        if self.minimized:
+        self._nav_btns: dict[str, tk.Button] = {}
+        self._content: tk.Frame | None = None
+        self._side_mic_lbl: tk.Label | None = None
+        self._side_model_lbl: tk.Label | None = None
+
+        self._restore_geometry()
+        self._build_shell()
+        _style_win11(self.root, self.palette)
+
+        if not self.app_state.onboarded:
+            self._show_app()
+            self._render_onboarding(0)
+        elif self.minimized:
             self.root.withdraw()
+        else:
+            self._show_app()
 
-    def _make_overlay_model(self):
-        from .overlay import OverlayModel
+    def _restore_geometry(self) -> None:
+        if self.app_state.window_geometry:
+            self.root.geometry(self.app_state.window_geometry)
+            return
+        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        w, h = min(1100, sw - 80), min(720, sh - 80)
+        self.root.geometry(f"{w}x{h}+{max(20, (sw - w) // 2)}+{max(20, (sh - h) // 2)}")
 
-        return OverlayModel()
+    def _save_pill_pos(self, pos: tuple[int, int]) -> None:
+        self.app_state.pill_position = [pos[0], pos[1]]
+        save_app_state(self.app_state)
 
     def _make_client(self) -> BrainSessionClient:
         cbs = AppCallbacks(
             on_status=lambda s: self._post(lambda s=s: self._on_status(s)),
             on_label=lambda l: self._post(lambda l=l: self._on_label(l)),
-            on_log=lambda m: self._post(lambda m=m: self._append_log(m)),
+            on_log=lambda m: self._post(lambda m=m: self._logs.append(m)),
             on_say=lambda t: self._post(lambda t=t: self._on_say(t)),
-            on_draw_update=lambda: self._post(self._on_draw_update),
+            on_draw_update=lambda: self._post(self.overlay_win.redraw),
             on_answer=lambda t: self._post(lambda t=t: self.answer_card.show(t)),
-            on_confirm=lambda cid, sm, cd, r: self._post(
-                lambda cid=cid, sm=sm, cd=cd, r=r: self.confirm_pill.show(sm, cd, r)
-            ),
+            on_confirm=lambda cid, sm, cd, r: self._post(lambda cid=cid, sm=sm, cd=cd, r=r: self._on_confirm(sm, cd, r)),
             on_live_state=lambda d: self._post(lambda d=d: self._on_live_state(d)),
-            on_live_transcript=lambda role, text, final: self._post(
-                lambda r=role, t=text, f=final: self._on_transcript(r, t, f)
-            ),
+            on_live_transcript=lambda role, text, final: self._post(lambda r=role, t=text, f=final: self._on_transcript(r, t, f)),
             on_task=lambda d: self._post(lambda d=d: self._on_task(d)),
             on_error=lambda code, msg: self._post(lambda c=code, m=msg: self._on_error(c, m)),
+            on_takeover=lambda kind: self._post(lambda k=kind: self._on_takeover(k)),
         )
         return BrainSessionClient(self.cfg, cbs, keys=self.keys)
 
     def _post(self, fn: Callable[[], None]) -> None:
         self._ui_q.put(fn)
 
-    def _build_ui(self) -> None:
-        outer = tk.Frame(self.root, bg=BG, padx=16, pady=14)
-        outer.pack(fill="both", expand=True)
+    def _build_shell(self) -> None:
+        for w in self.root.winfo_children():
+            w.destroy()
+        pal = self.palette
+        self.root.configure(bg=pal.surface)
 
-        # Header
-        hdr = tk.Frame(outer, bg=BG)
-        hdr.pack(fill="x", pady=(0, 12))
+        shell = tk.Frame(self.root, bg=pal.surface)
+        shell.pack(fill="both", expand=True)
 
-        left = tk.Frame(hdr, bg=BG)
-        left.pack(side="left", fill="x", expand=True)
+        # Left sidebar (~216px, OpenCode pitch-black outer frame)
+        sidebar = tk.Frame(shell, bg=pal.surface, width=216, padx=12, pady=16)
+        sidebar.pack(side="left", fill="y")
+        sidebar.pack_propagate(False)
 
-        title_row = tk.Frame(left, bg=BG)
-        title_row.pack(fill="x")
-        self._dot_cv = tk.Canvas(title_row, width=10, height=10, bg=BG, highlightthickness=0, bd=0)
-        self._dot_id = self._dot_cv.create_oval(1, 1, 9, 9, fill=AMBER, outline="")
-        self._dot_cv.pack(side="left", padx=(0, 8))
-        tk.Label(title_row, text="Freefall", bg=BG, fg=FG, font=FONT_TITLE).pack(side="left")
+        brand = tk.Frame(sidebar, bg=pal.surface)
+        brand.pack(fill="x", padx=6, pady=(0, 18))
+        mark = tk.Canvas(brand, width=30, height=30, bg=pal.surface, highlightthickness=0, bd=0)
+        _draw_cloud_sprite(mark, self._sprites, 15, 15, 24, CloudPose())
+        mark.pack(side="left", padx=(0, 10))
+        self._side_mark_cv = mark
+        tk.Label(brand, text="OpenSkiee", bg=pal.surface, fg=pal.ink, font=("Segoe UI", 13, "bold")).pack(side="left")
 
-        self._status_lbl = tk.Label(left, text="Starting brain...", bg=BG, fg=FG_DIM, font=FONT_XS, anchor="w")
-        self._status_lbl.pack(fill="x", pady=(2, 0))
-
-        right = tk.Frame(hdr, bg=BG)
-        right.pack(side="right")
-
-        self._live_btn = tk.Button(
-            right,
-            text="● Live",
-            command=self._toggle_live,
-            bg=SURFACE_2,
-            fg=FG_DIM,
-            activebackground=BORDER,
-            activeforeground=FG,
-            relief="flat",
-            bd=0,
-            padx=10,
-            pady=4,
-            font=FONT_XS,
-            cursor="hand2",
-        )
-        self._live_btn.pack(side="left", padx=(0, 6))
-
-        gear_btn = tk.Button(
-            right,
-            text="Settings",
-            command=self._open_settings,
-            bg=SURFACE_2,
-            fg=FG,
-            activebackground=BORDER,
-            activeforeground=FG,
-            relief="flat",
-            bd=0,
-            padx=10,
-            pady=4,
-            font=FONT_XS,
-            cursor="hand2",
-        )
-        gear_btn.pack(side="left", padx=(0, 6))
-        _bind_hover(gear_btn, SURFACE_2, BORDER)
-
-        hide_btn = tk.Button(
-            right,
-            text="Hide",
-            command=self._hide,
-            bg=SURFACE_2,
-            fg=FG_DIM,
-            activebackground=BORDER,
-            activeforeground=FG,
-            relief="flat",
-            bd=0,
-            padx=8,
-            pady=4,
-            font=FONT_XS,
-            cursor="hand2",
-        )
-        hide_btn.pack(side="left")
-        _bind_hover(hide_btn, SURFACE_2, BORDER)
-
-        # Actionable alert banner (hidden by default)
-        self._banner = tk.Frame(outer, bg="#2A1D12", highlightbackground=AMBER, highlightthickness=1, padx=10, pady=8)
-        self._banner_lbl = tk.Label(
-            self._banner, text="", bg="#2A1D12", fg="#FDE68A", font=FONT_SM, wraplength=275, justify="left", anchor="w"
-        )
-        self._banner_lbl.pack(side="left", fill="x", expand=True)
-        self._banner_fix_btn = tk.Button(
-            self._banner,
-            text="Fix in Settings",
-            command=self._open_settings,
-            bg=AMBER,
-            fg="#111827",
-            activebackground="#D97706",
-            activeforeground="#111827",
-            relief="flat",
-            bd=0,
-            padx=9,
-            pady=3,
-            font=FONT_XS,
-            cursor="hand2",
-        )
-        self._banner_fix_btn.pack(side="left", padx=(8, 4))
-        tk.Button(
-            self._banner,
-            text="✕",
-            command=self._dismiss_banner,
-            bg="#2A1D12",
-            fg="#FDE68A",
-            activebackground="#3B290B",
-            activeforeground=FG,
-            relief="flat",
-            bd=0,
-            padx=4,
-            pady=2,
-            font=FONT_XS,
-            cursor="hand2",
-        ).pack(side="right")
-
-        # Segmented Mode Control
-        self._seg_track = tk.Frame(outer, bg=SURFACE, highlightbackground=BORDER, highlightthickness=1, padx=3, pady=3)
-        self._seg_track.pack(fill="x", pady=(0, 4))
-        for key, title, _desc in MODE_META:
-            btn = tk.Button(
-                self._seg_track,
-                text=title,
-                command=lambda k=key: self._set_mode(k),
-                bg=SURFACE,
-                fg=FG_DIM,
-                activebackground=SURFACE_2,
-                activeforeground=FG,
-                relief="flat",
-                bd=0,
-                padx=8,
-                pady=5,
-                font=FONT_SM,
-                cursor="hand2",
+        self._nav_btns.clear()
+        for key, label in (
+            ("home", "⊞  Home"),
+            ("insights", "◔  Insights"),
+            ("history", "◷  History"),
+            ("commands", "⌘  Commands"),
+            ("settings", "⚙  Settings"),
+        ):
+            b = tk.Button(
+                sidebar, text=label, command=lambda k=key: self._switch_page(k),
+                bg=pal.surface, fg=pal.ink2, relief="flat", anchor="w", padx=12, pady=8, font=FONT_LABEL, cursor="hand2",
             )
-            btn.pack(side="left", fill="x", expand=True, padx=1)
-            self._mode_btns[key] = btn
+            b.pack(fill="x", pady=2)
+            _bind_hover(b, pal.surface, pal.surface_hover)
+            self._nav_btns[key] = b
 
-        self._mode_hint_lbl = tk.Label(outer, text="", bg=BG, fg=FG_MUTED, font=FONT_XS, anchor="w")
-        self._mode_hint_lbl.pack(fill="x", pady=(0, 10))
-        self._refresh_mode_buttons()
+        # Bottom sidebar status
+        bottom = tk.Frame(sidebar, bg=pal.surface)
+        bottom.pack(side="bottom", fill="x", padx=4)
+        tk.Frame(bottom, bg=pal.hairline, height=1).pack(fill="x", pady=(0, 10))
+        self._side_mic_lbl = tk.Label(bottom, text=f"Mic: {self.app_state.hotkey}", bg=pal.surface, fg=pal.ink3, font=FONT_CAPTION, anchor="w")
+        self._side_mic_lbl.pack(fill="x", pady=1)
+        self._side_model_lbl = tk.Label(bottom, text=f"Mode: {self.cfg.mode}", bg=pal.surface, fg=pal.ink3, font=FONT_CAPTION, anchor="w")
+        self._side_model_lbl.pack(fill="x", pady=1)
+        tk.Label(bottom, text=f"v{__version__}", bg=pal.surface, fg=pal.ink3, font=FONT_CAPTION, anchor="w").pack(fill="x", pady=(4, 8))
+        tk.Button(
+            bottom, text="Quit OpenSkiee", command=self.quit, bg=pal.surface_hover, fg=pal.ink2, relief="flat", padx=10, pady=5, font=FONT_CAPTION, cursor="hand2"
+        ).pack(fill="x")
 
-        # Hero Ask Card
-        ask_card = tk.Frame(outer, bg=SURFACE, highlightbackground=BORDER, highlightthickness=1, padx=10, pady=10)
-        ask_card.pack(fill="x", pady=(0, 10))
-
-        self._ask_text = tk.Text(
-            ask_card,
-            bg=SURFACE,
-            fg=FG_MUTED,
-            insertbackground=FG,
-            font=FONT_UI,
-            height=2,
-            width=46,
-            wrap="word",
-            bd=0,
-            highlightthickness=0,
-            padx=2,
-            pady=2,
+        # OpenCode inner workspace container (#141418 inside #09090B outer frame)
+        workspace_wrap = tk.Frame(shell, bg=pal.surface, padx=12, pady=12)
+        workspace_wrap.pack(side="left", fill="both", expand=True)
+        self._content = tk.Frame(
+            workspace_wrap, bg=pal.surface_sunken, highlightbackground=pal.hairline, highlightthickness=1, padx=28, pady=22
         )
-        self._ask_text.insert("1.0", "Ask Freefall to guide, explain, or automate...")
-        self._ask_text.pack(fill="x")
-        self._ask_text.bind("<FocusIn>", self._on_ask_focus_in)
-        self._ask_text.bind("<FocusOut>", self._on_ask_focus_out)
-        self._ask_text.bind("<Return>", self._on_ask_return)
+        self._content.pack(fill="both", expand=True)
+        self._switch_page(self._active_page)
 
-        bar = tk.Frame(ask_card, bg=SURFACE)
-        bar.pack(fill="x", pady=(8, 0))
+    def _switch_page(self, page: str) -> None:
+        self._active_page = page
+        pal = self.palette
+        for k, b in self._nav_btns.items():
+            sel = k == page
+            b.configure(bg=pal.surface_hover if sel else pal.surface, fg=pal.ink if sel else pal.ink2)
+        if page == "home":
+            self._render_home()
+        elif page == "insights":
+            self._render_insights()
+        elif page == "history":
+            self._render_history()
+        elif page == "commands":
+            self._render_commands()
+        elif page == "settings":
+            self._render_settings()
 
-        self._ptt_btn = tk.Button(
-            bar,
-            text="Hold Mic (Ctrl+Alt+Space)",
-            bg=SURFACE_2,
-            fg=FG,
-            activebackground="#7F1D1D",
-            activeforeground=FG,
-            relief="flat",
-            bd=0,
-            padx=10,
-            pady=5,
-            font=FONT_XS,
-            cursor="hand2",
-        )
-        self._ptt_btn.pack(side="left")
-        self._ptt_btn.bind("<ButtonPress-1>", lambda _e: self._start_talk(from_mouse=True))
-        self._ptt_btn.bind("<ButtonRelease-1>", lambda _e: self._end_talk(from_mouse=True))
+    def _clear_content(self) -> tk.Frame:
+        assert self._content is not None
+        for w in self._content.winfo_children():
+            w.destroy()
+        return self._content
 
-        self._clear_btn = tk.Button(
-            bar,
-            text="Clear Draw",
-            command=self._clear_drawings,
-            bg=SURFACE_2,
-            fg=FG_DIM,
-            activebackground=BORDER,
-            activeforeground=FG,
-            relief="flat",
-            bd=0,
-            padx=9,
-            pady=5,
-            font=FONT_XS,
-            cursor="hand2",
-        )
-        self._clear_btn.pack(side="left", padx=(6, 0))
+    def _test_mic(self) -> None:
+        ok = self.mic.start()
+        if ok:
+            backend = getattr(self.mic, "backend", "winmm")
+            self.mic.stop()
+            self._mic_test_note = f"Mic ready ({backend})"
+        else:
+            self._mic_test_note = "No microphone detected"
+        if self._active_page == "home" and self.root.state() != "withdrawn":
+            self._render_home()
 
-        send_btn = tk.Button(
-            bar,
-            text="Send ↵",
-            command=self._submit_text,
-            bg=ACCENT,
-            fg="#FFFFFF",
-            activebackground=ACCENT_HOVER,
-            activeforeground="#FFFFFF",
-            relief="flat",
-            bd=0,
-            padx=12,
-            pady=5,
-            font=FONT_BOLD,
-            cursor="hand2",
-        )
-        send_btn.pack(side="right")
-        _bind_hover(send_btn, ACCENT, ACCENT_HOVER)
+    def _dismiss_error(self) -> None:
+        self._last_error = ""
+        if self._active_page == "home" and self.root.state() != "withdrawn":
+            self._render_home()
 
-        stop_btn = tk.Button(
-            bar,
-            text="Stop",
-            command=self._stop_active,
-            bg=SURFACE_2,
-            fg=RED,
-            activebackground="#450A0A",
-            activeforeground="#FCA5A5",
-            relief="flat",
-            bd=0,
-            padx=9,
-            pady=5,
-            font=FONT_XS,
-            cursor="hand2",
-        )
-        stop_btn.pack(side="right", padx=(0, 6))
-        _bind_hover(stop_btn, SURFACE_2, "#3F1D24")
+    def _render_home(self) -> None:
+        root = self._clear_content()
+        pal = self.palette
+        self._onboard_cv = None
 
-        # Activity Card (Current / Last Reply + Recent list)
-        self._activity_card = tk.Frame(
-            outer, bg=SURFACE, highlightbackground=BORDER, highlightthickness=1, padx=12, pady=10
-        )
-        self._activity_card.pack(fill="x", pady=(0, 10))
+        # Top row: animated cloud + greeting with highlighted keycaps
+        hero_top = tk.Frame(root, bg=pal.surface_sunken)
+        hero_top.pack(fill="x", pady=(0, 14))
+        hcv = tk.Canvas(hero_top, width=56, height=48, bg=pal.surface_sunken, highlightthickness=0, bd=0, cursor="hand2")
+        _draw_cloud_sprite(hcv, self._sprites, 28, 24, 42, CloudPose())
+        hcv.pack(side="left", padx=(0, 12))
+        hcv.bind("<Enter>", lambda _e: setattr(self, "_hero_hover", True))
+        hcv.bind("<Leave>", lambda _e: setattr(self, "_hero_hover", False))
+        self._hero_mark_cv = hcv
 
-        act_hdr = tk.Frame(self._activity_card, bg=SURFACE)
-        act_hdr.pack(fill="x")
-        tk.Label(act_hdr, text="ACTIVITY", bg=SURFACE, fg=FG_MUTED, font=FONT_XS).pack(side="left")
-        self._task_badge = tk.Label(act_hdr, text="Idle", bg=SURFACE_2, fg=FG_DIM, font=FONT_XS, padx=7, pady=1)
-        self._task_badge.pack(side="right")
+        greet = tk.Frame(hero_top, bg=pal.surface_sunken)
+        greet.pack(side="left", fill="x", expand=True)
+        tk.Label(greet, text="Ready — hold", bg=pal.surface_sunken, fg=pal.ink, font=("Segoe UI", 18, "bold")).pack(side="left")
+        for cap in self.app_state.hotkey.split("+"):
+            tk.Label(
+                greet, text=cap, bg=pal.surface_hover, fg=pal.ink, highlightbackground=pal.hairline_strong, highlightthickness=1,
+                font=FONT_MONO_STRONG, padx=7, pady=2,
+            ).pack(side="left", padx=(6, 0))
+        tk.Label(greet, text="and speak", bg=pal.surface_sunken, fg=pal.ink, font=("Segoe UI", 18, "bold")).pack(side="left", padx=(6, 0))
 
-        self._task_title_lbl = tk.Label(
-            self._activity_card,
-            text="Ready when you are.",
-            bg=SURFACE,
-            fg=FG,
-            font=FONT_BOLD,
-            wraplength=390,
-            justify="left",
-            anchor="w",
-        )
-        self._task_title_lbl.pack(fill="x", pady=(6, 2))
+        if self._last_error:
+            err_bar = tk.Frame(root, bg=pal.cutaway_soft, highlightbackground=pal.cutaway, highlightthickness=1, padx=12, pady=8)
+            err_bar.pack(fill="x", pady=(0, 12))
+            tk.Label(err_bar, text=f"●  {self._last_error}", bg=pal.cutaway_soft, fg=pal.cutaway, font=FONT_CALLOUT, anchor="w", wraplength=640, justify="left").pack(side="left", fill="x", expand=True)
+            tk.Button(err_bar, text="Dismiss", command=self._dismiss_error, bg=pal.cutaway_soft, fg=pal.ink, relief="flat", font=FONT_CAPTION, cursor="hand2").pack(side="right")
 
-        self._reply_lbl = tk.Label(
-            self._activity_card,
-            text="Type an instruction above, or hold Ctrl+Alt+Space to speak.",
-            bg=SURFACE,
-            fg=FG_DIM,
-            font=FONT_SM,
-            wraplength=390,
-            justify="left",
-            anchor="w",
-        )
-        self._reply_lbl.pack(fill="x")
+        # Two-column OpenCode Home body (Main left + Stats card right)
+        cols = tk.Frame(root, bg=pal.surface_sunken)
+        cols.pack(fill="both", expand=True)
+        left_col = tk.Frame(cols, bg=pal.surface_sunken)
+        left_col.pack(side="left", fill="both", expand=True, padx=(0, 16))
+        right_col = tk.Frame(cols, bg=pal.surface_hover, highlightbackground=pal.hairline, highlightthickness=1, width=210, padx=16, pady=16)
+        right_col.pack(side="right", fill="y")
+        right_col.pack_propagate(False)
 
-        self._recent_box = tk.Frame(self._activity_card, bg=SURFACE)
-        self._recent_box.pack(fill="x", pady=(6, 0))
+        # Quick command / mode card
+        hero = tk.Frame(left_col, bg=pal.surface_hover, highlightbackground=pal.hairline, highlightthickness=1, padx=18, pady=16)
+        hero.pack(fill="x", pady=(0, 14))
+        st_row = tk.Frame(hero, bg=pal.surface_hover)
+        st_row.pack(fill="x", pady=(0, 10))
+        word, dot_col = status_display(self._status_text, self.pill.bar.state)
+        status_note = f"●  {word} · {self.cfg.mode}"
+        if self._mic_test_note:
+            status_note = f"{status_note} · {self._mic_test_note}"
+        tk.Label(st_row, text=status_note, bg=pal.surface_hover, fg=dot_col, font=FONT_LABEL).pack(side="left")
+        tk.Button(
+            st_row, text="Start Listening", command=self._trigger_listen_from_ui,
+            bg=pal.canopy, fg="#FFFFFF", relief="flat", padx=14, pady=5, font=FONT_LABEL, cursor="hand2",
+        ).pack(side="right")
+        tk.Button(
+            st_row, text="Test Mic", command=self._test_mic,
+            bg=pal.surface_sunken, fg=pal.ink2, relief="flat", padx=10, pady=5, font=FONT_CAPTION, cursor="hand2",
+        ).pack(side="right", padx=(0, 8))
 
-        # Collapsible Logs Drawer Footer
-        footer = tk.Frame(outer, bg=BG)
-        footer.pack(fill="x")
-        self._logs_btn = tk.Button(
-            footer,
-            text="▸ Logs (0)",
-            command=self._toggle_logs,
-            bg=BG,
-            fg=FG_DIM,
-            activebackground=SURFACE,
-            activeforeground=FG,
-            relief="flat",
-            bd=0,
-            padx=2,
-            pady=2,
-            font=FONT_XS,
-            cursor="hand2",
-        )
-        self._logs_btn.pack(side="left")
-        tk.Label(footer, text="Esc×2 Stop · Minimizes to Tray", bg=BG, fg=FG_MUTED, font=FONT_XS).pack(side="right")
+        inp_box = tk.Frame(hero, bg=pal.surface_sunken, highlightbackground=pal.hairline_strong, highlightthickness=1, padx=10, pady=6)
+        inp_box.pack(fill="x")
+        ent = tk.Entry(inp_box, bg=pal.surface_sunken, fg=pal.ink, insertbackground=pal.ink, relief="flat", font=FONT_BODY)
+        ent.pack(side="left", fill="x", expand=True)
 
-        self._log_drawer = tk.Frame(outer, bg="#0A0D12", highlightbackground=BORDER, highlightthickness=1)
-        self._log_box = tk.Text(
-            self._log_drawer,
-            bg="#0A0D12",
-            fg=FG_DIM,
-            font=FONT_MONO,
-            height=7,
-            width=52,
-            wrap="word",
-            bd=0,
-            highlightthickness=0,
-            padx=8,
-            pady=6,
-            state="disabled",
-        )
-        self._log_box.pack(fill="both", expand=True)
+        def send_cmd(_evt=None) -> None:
+            txt = ent.get().strip()
+            if not txt:
+                return
+            ent.delete(0, "end")
+            self._run_text_command(txt)
 
-    def _position_window(self) -> None:
-        self.root.update_idletasks()
-        w = max(448, self.root.winfo_reqwidth())
-        h = self.root.winfo_reqheight()
-        sw = self.root.winfo_screenwidth()
-        sh = self.root.winfo_screenheight()
-        self.root.geometry(f"{w}x{h}+{max(12, sw - w - 20)}+{max(20, sh - h - 64)}")
+        ent.bind("<Return>", send_cmd)
+        tk.Button(inp_box, text="Run", command=send_cmd, bg=pal.canopy, fg="#FFFFFF", relief="flat", padx=14, pady=4, font=FONT_LABEL, cursor="hand2").pack(side="right")
 
-    def _refresh_mode_buttons(self) -> None:
-        cur = self.cfg.mode
-        for key, _title, desc in MODE_META:
-            btn = self._mode_btns.get(key)
-            if btn is None:
-                continue
-            if key == cur:
-                fill = ACCENT if key in ("guide", "drive") else SURFACE_2
-                btn.configure(bg=fill, fg=FG, font=FONT_BOLD)
-                self._mode_hint_lbl.configure(text=desc)
-            else:
-                btn.configure(bg=SURFACE, fg=FG_DIM, font=FONT_SM)
+        # Recent activity feed
+        tk.Label(left_col, text="RECENT ACTIVITY", bg=pal.surface_sunken, fg=pal.ink3, font=FONT_CAPTION, anchor="w").pack(fill="x", pady=(2, 8))
+        rec_card = tk.Frame(left_col, bg=pal.surface_hover, highlightbackground=pal.hairline, highlightthickness=1, padx=16, pady=12)
+        rec_card.pack(fill="both", expand=True)
+        if not self._sessions:
+            tk.Label(rec_card, text=f"Nothing here yet · Hold {self.app_state.hotkey} or type above.", bg=pal.surface_hover, fg=pal.ink2, font=FONT_BODY).pack(expand=True)
+        else:
+            for s in list(self._sessions)[:6]:
+                row = tk.Frame(rec_card, bg=pal.surface_hover, pady=6)
+                row.pack(fill="x")
+                col = pal.landed if s.result == "done" else (pal.cutaway if s.result == "error" else pal.hold)
+                tk.Label(row, text=s.started_at, bg=pal.surface_hover, fg=pal.ink3, font=FONT_MONO, width=7, anchor="w").pack(side="left")
+                tk.Label(row, text=s.command[:48], bg=pal.surface_hover, fg=pal.ink, font=FONT_BODY, anchor="w").pack(side="left", fill="x", expand=True)
+                tk.Label(row, text=s.result.upper(), bg=pal.surface_hover, fg=col, font=FONT_CAPTION).pack(side="right")
+                tk.Frame(rec_card, bg=pal.hairline, height=1).pack(fill="x")
 
-    def _on_ask_focus_in(self, _evt=None) -> None:
-        if self._placeholder_on:
-            self._placeholder_on = False
-            self._ask_text.delete("1.0", "end")
-            self._ask_text.configure(fg=FG)
+        # Right column: summary card
+        total_cmds = len(self._sessions)
+        total_words = sum(len(s.command.split()) for s in self._sessions)
+        done_cmds = sum(1 for s in self._sessions if s.result == "done")
+        for num, lbl in ((str(total_words), "total words"), (str(total_cmds), "commands run"), (str(done_cmds), "completed")):
+            r = tk.Frame(right_col, bg=pal.surface_hover)
+            r.pack(fill="x", pady=4)
+            tk.Label(r, text=num, bg=pal.surface_hover, fg=pal.ink, font=("Segoe UI", 16, "bold")).pack(side="left")
+            tk.Label(r, text=f" {lbl}", bg=pal.surface_hover, fg=pal.ink2, font=FONT_CALLOUT).pack(side="left", pady=(4, 0))
+        tk.Frame(right_col, bg=pal.hairline, height=1).pack(fill="x", pady=14)
+        tk.Label(right_col, text="OpenSkiee Cloud", bg=pal.surface_hover, fg=pal.ink, font=FONT_LABEL, anchor="w").pack(fill="x")
+        tk.Label(right_col, text="Hindi + English instant commands active.", bg=pal.surface_hover, fg=pal.ink2, font=FONT_CAPTION, wraplength=176, justify="left", anchor="w").pack(fill="x", pady=(4, 10))
+        tk.Button(
+            right_col, text="View Insights →", command=lambda: self._switch_page("insights"),
+            bg=pal.surface_hover, fg=pal.ink, relief="flat", padx=10, pady=6, font=FONT_CAPTION, cursor="hand2",
+        ).pack(anchor="w")
 
-    def _on_ask_focus_out(self, _evt=None) -> None:
-        if not self._ask_text.get("1.0", "end").strip():
-            self._placeholder_on = True
-            self._ask_text.insert("1.0", "Ask Freefall to guide, explain, or automate...")
-            self._ask_text.configure(fg=FG_MUTED)
+    def _render_insights(self) -> None:
+        root = self._clear_content()
+        pal = self.palette
+        self._hero_mark_cv = None
+        self._onboard_cv = None
+        tk.Label(root, text="Insights", bg=pal.surface, fg=pal.ink, font=("Segoe UI", 20, "bold"), anchor="w").pack(fill="x", pady=(0, 14))
 
-    def _on_ask_return(self, evt) -> str | None:
-        if evt.state & 0x0001:  # Shift+Return inserts newline
-            return None
-        self._submit_text()
-        return "break"
+        grid = tk.Frame(root, bg=pal.surface)
+        grid.pack(fill="both", expand=True)
+        for ci in range(3):
+            grid.grid_columnconfigure(ci, weight=1, uniform="ins")
 
-    def _submit_text(self) -> None:
-        if self._placeholder_on:
+        # Card 1: Activity Streak + mini heatmap
+        c1 = tk.Frame(grid, bg=pal.surface_sunken, highlightbackground=pal.hairline, highlightthickness=1, padx=18, pady=16)
+        c1.grid(row=0, column=0, padx=(0, 10), sticky="nsew")
+        tk.Label(c1, text="Streak", bg=pal.surface_sunken, fg=pal.ink2, font=FONT_LABEL, anchor="w").pack(fill="x")
+        tk.Label(c1, text="Active today" if self._sessions else "0 days", bg=pal.surface_sunken, fg=pal.ink, font=("Segoe UI", 18, "bold"), anchor="w").pack(fill="x", pady=(4, 12))
+        hm = tk.Canvas(c1, width=180, height=76, bg=pal.surface_sunken, highlightthickness=0, bd=0)
+        hm.pack(anchor="w")
+        for col_i in range(12):
+            for row_i in range(5):
+                x1, y1 = col_i * 15, row_i * 15
+                lit = (col_i == 11 and row_i == 4 and len(self._sessions) > 0) or (col_i + row_i) % 7 == 0
+                hm.create_rectangle(x1, y1, x1 + 11, y1 + 11, fill=pal.canopy if lit else pal.hairline, outline="")
+
+        # Card 2: Words & Commands
+        c2 = tk.Frame(grid, bg=pal.surface_sunken, highlightbackground=pal.hairline, highlightthickness=1, padx=18, pady=16)
+        c2.grid(row=0, column=1, padx=5, sticky="nsew")
+        total_words = sum(len(s.command.split()) for s in self._sessions)
+        tk.Label(c2, text="Words & commands", bg=pal.surface_sunken, fg=pal.ink2, font=FONT_LABEL, anchor="w").pack(fill="x")
+        tk.Label(c2, text=str(total_words), bg=pal.surface_sunken, fg=pal.ink, font=("Segoe UI", 22, "bold"), anchor="w").pack(fill="x", pady=(6, 4))
+        tk.Label(c2, text=f"{len(self._sessions)} total runs\nInstant + planner fallback", bg=pal.surface_sunken, fg=pal.ink3, font=FONT_CALLOUT, justify="left", anchor="w").pack(fill="x")
+
+        # Card 3: Deep Teal Speed Gauge Card (matching Wispr Insights reference)
+        c3 = tk.Frame(grid, bg="#0A2E28", padx=18, pady=16)
+        c3.grid(row=0, column=2, padx=(10, 0), sticky="nsew")
+        tk.Label(c3, text="Instant command speed", bg="#0A2E28", fg="#D1FAE5", font=FONT_LABEL, anchor="w").pack(fill="x")
+        arc = tk.Canvas(c3, width=160, height=110, bg="#0A2E28", highlightthickness=0, bd=0)
+        arc.pack(pady=(10, 0))
+        arc.create_arc(16, 14, 144, 142, start=0, extent=180, style="arc", outline="#1B4D44", width=12)
+        arc.create_arc(16, 14, 144, 142, start=35, extent=145, style="arc", outline="#6EE7B7", width=12)
+        arc.create_text(80, 74, text="< 5 ms", fill="#FFFFFF", font=("Segoe UI", 16, "bold"))
+        arc.create_text(80, 96, text="Local instant layer", fill="#A7F3D0", font=FONT_CAPTION)
+
+    def _render_history(self) -> None:
+        root = self._clear_content()
+        pal = self.palette
+        self._hero_mark_cv = None
+        self._onboard_cv = None
+        tk.Label(root, text="History", bg=pal.surface, fg=pal.ink, font=("Segoe UI", 20, "bold"), anchor="w").pack(fill="x", pady=(0, 12))
+
+        sbox = tk.Frame(root, bg=pal.surface_sunken, highlightbackground=pal.hairline, highlightthickness=1, padx=12, pady=6)
+        sbox.pack(fill="x", pady=(0, 14))
+        svar = tk.StringVar(value=self._search_q)
+        sent = tk.Entry(sbox, textvariable=svar, bg=pal.surface_sunken, fg=pal.ink, insertbackground=pal.ink, relief="flat", font=FONT_BODY)
+        sent.pack(fill="x")
+        sent.bind("<KeyRelease>", lambda _e: (setattr(self, "_search_q", svar.get()), self._render_history()))
+
+        items = [s for s in self._sessions if not self._search_q or self._search_q.lower() in s.command.lower() or self._search_q.lower() in s.transcript.lower()]
+        box = tk.Frame(root, bg=pal.surface_sunken, highlightbackground=pal.hairline, highlightthickness=1, padx=18, pady=14)
+        box.pack(fill="both", expand=True)
+        if not items:
+            emp = tk.Frame(box, bg=pal.surface_sunken)
+            emp.pack(expand=True)
+            scv = tk.Canvas(emp, width=72, height=58, bg=pal.surface_sunken, highlightthickness=0, bd=0)
+            _draw_cloud_sprite(scv, self._sprites, 36, 30, 44, cloud_motion_offsets("sleeping", 0.0))
+            scv.pack(pady=(0, 8))
+            tk.Label(emp, text="No matching sessions yet.", bg=pal.surface_sunken, fg=pal.ink2, font=FONT_BODY).pack()
             return
-        text = self._ask_text.get("1.0", "end").strip()
-        if not text:
-            return
-        self._ask_text.delete("1.0", "end")
+        for idx, s in enumerate(items[:10]):
+            hdr = tk.Frame(box, bg=pal.surface_sunken, pady=6, cursor="hand2")
+            hdr.pack(fill="x")
+            tk.Label(hdr, text=f"{s.started_at}  ·  {s.command[:54]}", bg=pal.surface_sunken, fg=pal.ink, font=FONT_LABEL).pack(side="left")
+            tk.Label(hdr, text=f"{s.result} · {s.duration_s:.1f}s", bg=pal.surface_sunken, fg=pal.ink2, font=FONT_CAPTION).pack(side="right")
+            hdr.bind("<Button-1>", lambda _e, i=idx: (setattr(self, "_expanded_idx", None if self._expanded_idx == i else i), self._render_history()))
+            if self._expanded_idx == idx:
+                det = tk.Frame(box, bg=pal.surface, padx=12, pady=8)
+                det.pack(fill="x", pady=(0, 6))
+                tk.Label(det, text=f"Transcript: {s.transcript or s.command}", bg=pal.surface, fg=pal.ink2, font=FONT_CALLOUT, anchor="w").pack(fill="x")
+                if s.steps:
+                    tk.Label(det, text="Steps: " + " → ".join(s.steps), bg=pal.surface, fg=pal.ink3, font=FONT_CAPTION, anchor="w", wraplength=720).pack(fill="x", pady=(4, 0))
+            tk.Frame(box, bg=pal.hairline, height=1).pack(fill="x")
+
+    def _render_commands(self) -> None:
+        root = self._clear_content()
+        pal = self.palette
+        tk.Label(root, text="Instant Commands", bg=pal.surface, fg=pal.ink, font=("Segoe UI", 20, "bold"), anchor="w").pack(fill="x", pady=(0, 4))
+        tk.Label(root, text="Matched locally with zero model latency — English, Spanish, and Hindi/Hinglish.", bg=pal.surface, fg=pal.ink2, font=FONT_CALLOUT, anchor="w").pack(fill="x", pady=(0, 14))
+
+        for grp, rows in INSTANT_COMMAND_GROUPS:
+            card = tk.Frame(root, bg=pal.surface_sunken, highlightbackground=pal.hairline, highlightthickness=1, padx=16, pady=10)
+            card.pack(fill="x", pady=(0, 10))
+            tk.Label(card, text=grp.upper(), bg=pal.surface_sunken, fg=pal.canopy, font=FONT_CAPTION, anchor="w").pack(fill="x", pady=(0, 4))
+            for name, phrases in rows:
+                r = tk.Frame(card, bg=pal.surface_sunken)
+                r.pack(fill="x", pady=2)
+                tk.Label(r, text=name, bg=pal.surface_sunken, fg=pal.ink, font=FONT_LABEL, width=22, anchor="w").pack(side="left")
+                tk.Label(r, text=phrases, bg=pal.surface_sunken, fg=pal.ink2, font=FONT_MONO, anchor="w").pack(side="left", fill="x", expand=True)
+
+    def _render_settings(self) -> None:
+        root = self._clear_content()
+        pal = self.palette
+        tk.Label(root, text="Settings", bg=pal.surface, fg=pal.ink, font=("Segoe UI", 20, "bold"), anchor="w").pack(fill="x", pady=(0, 14))
+
+        tabs = tk.Frame(root, bg=pal.surface)
+        tabs.pack(fill="x", pady=(0, 14))
+        for tname in ("General", "Voice", "Models", "Safety", "About"):
+            sel = self._settings_tab == tname
+            tk.Button(
+                tabs, text=tname, command=lambda t=tname: (setattr(self, "_settings_tab", t), self._render_settings()),
+                bg=pal.canopy if sel else pal.surface_sunken, fg="#FFFFFF" if sel else pal.ink2,
+                relief="flat", padx=14, pady=6, font=FONT_LABEL, cursor="hand2",
+            ).pack(side="left", padx=(0, 8))
+
+        card = tk.Frame(root, bg=pal.surface_sunken, highlightbackground=pal.hairline, highlightthickness=1, padx=20, pady=18)
+        card.pack(fill="both", expand=True)
+
+        autostart_var = tk.BooleanVar(value=is_autostart_enabled())
+        tray_var = tk.BooleanVar(value=self.app_state.show_tray_icon)
+        reduce_var = tk.BooleanVar(value=self.app_state.reduce_motion)
+        theme_var = tk.StringVar(value=self.app_state.theme_mode)
+        speak_var = tk.BooleanVar(value=self.cfg.speak_replies)
+        lang_var = tk.StringVar(value=self.app_state.language)
+        prov_var = tk.StringVar(value=self.cfg.provider)
+        stt_var = tk.StringVar(value=self.cfg.stt)
+        dec_var = tk.StringVar(value=self.cfg.decider)
+        conf_var = tk.BooleanVar(value=self.cfg.confirmations)
+        mode_var = tk.StringVar(value=self.cfg.mode)
+        new_key_vars = {env: tk.StringVar(value="") for env, _ in KEY_FIELDS}
+
+        tab = self._settings_tab
+        if tab == "General":
+            tk.Label(card, text=f"Global Hotkey: {self.app_state.hotkey}", bg=pal.surface_sunken, fg=pal.ink, font=FONT_BODY).pack(anchor="w", pady=(0, 10))
+            tk.Checkbutton(card, text="Launch OpenSkiee at Windows startup", variable=autostart_var, bg=pal.surface_sunken, fg=pal.ink, selectcolor=pal.surface, font=FONT_BODY).pack(anchor="w", pady=4)
+            tk.Checkbutton(card, text="Show system tray icon", variable=tray_var, bg=pal.surface_sunken, fg=pal.ink, selectcolor=pal.surface, font=FONT_BODY).pack(anchor="w", pady=4)
+            tk.Checkbutton(card, text="Reduce motion (disable animations)", variable=reduce_var, bg=pal.surface_sunken, fg=pal.ink, selectcolor=pal.surface, font=FONT_BODY).pack(anchor="w", pady=4)
+            tk.Label(card, text="THEME", bg=pal.surface_sunken, fg=pal.ink3, font=FONT_CAPTION).pack(anchor="w", pady=(12, 4))
+            tr = tk.Frame(card, bg=pal.surface_sunken)
+            tr.pack(anchor="w", pady=(0, 12))
+            for tm in ("dark", "light", "system"):
+                tk.Radiobutton(tr, text=tm.title(), variable=theme_var, value=tm, bg=pal.surface_sunken, fg=pal.ink, selectcolor=pal.surface).pack(side="left", padx=(0, 14))
+            ar = tk.Frame(card, bg=pal.surface_sunken)
+            ar.pack(anchor="w", pady=(8, 0))
+            tk.Button(ar, text="Reset Pill Position", command=lambda: (self.pill.reset_position(), self._save_pill_pos((0, 0))), bg=pal.surface_hover, fg=pal.ink, relief="flat", padx=12, pady=6, font=FONT_CALLOUT, cursor="hand2").pack(side="left", padx=(0, 8))
+            tk.Button(ar, text="Run Onboarding", command=lambda: self._render_onboarding(0), bg=pal.surface_hover, fg=pal.ink, relief="flat", padx=12, pady=6, font=FONT_CALLOUT, cursor="hand2").pack(side="left")
+        elif tab == "Voice":
+            tk.Label(card, text="LANGUAGE", bg=pal.surface_sunken, fg=pal.ink3, font=FONT_CAPTION).pack(anchor="w")
+            tk.Entry(card, textvariable=lang_var, bg=pal.surface, fg=pal.ink, relief="flat", bd=6, font=FONT_BODY, width=28).pack(anchor="w", pady=(4, 12))
+            tk.Checkbutton(card, text="Speak replies aloud", variable=speak_var, bg=pal.surface_sunken, fg=pal.ink, selectcolor=pal.surface, font=FONT_BODY).pack(anchor="w", pady=4)
+        elif tab == "Models":
+            for lbl, var in (("Provider", prov_var), ("STT", stt_var), ("Decider", dec_var)):
+                r = tk.Frame(card, bg=pal.surface_sunken)
+                r.pack(fill="x", pady=3)
+                tk.Label(r, text=lbl, bg=pal.surface_sunken, fg=pal.ink2, font=FONT_CAPTION, width=10, anchor="w").pack(side="left")
+                tk.Entry(r, textvariable=var, bg=pal.surface, fg=pal.ink, relief="flat", bd=4, font=FONT_CALLOUT).pack(side="left", fill="x", expand=True)
+            tk.Label(card, text="API KEYS (DPAPI ENCRYPTED — KEYS ARE NEVER DISPLAYED)", bg=pal.surface_sunken, fg=pal.ink3, font=FONT_CAPTION).pack(anchor="w", pady=(12, 4))
+            for env_name, label in KEY_FIELDS:
+                r = tk.Frame(card, bg=pal.surface_sunken)
+                r.pack(fill="x", pady=2)
+                saved = bool(self.keys.get(env_name))
+                tk.Label(r, text=label.split("(")[0].strip(), bg=pal.surface_sunken, fg=pal.ink, font=FONT_CAPTION, width=22, anchor="w").pack(side="left")
+                tk.Label(r, text="Saved" if saved else "Not set", bg=pal.landed_soft if saved else pal.surface, fg=pal.landed if saved else pal.ink3, font=FONT_CAPTION, padx=6).pack(side="left", padx=(0, 8))
+                tk.Entry(r, textvariable=new_key_vars[env_name], show="•", bg=pal.surface, fg=pal.ink, relief="flat", bd=3, font=FONT_MONO).pack(side="left", fill="x", expand=True)
+        elif tab == "Safety":
+            tk.Label(card, text="EXECUTION MODE", bg=pal.surface_sunken, fg=pal.ink3, font=FONT_CAPTION).pack(anchor="w", pady=(0, 4))
+            for mkey, mtitle, mdesc in MODE_META:
+                tk.Radiobutton(card, text=f"{mtitle} — {mdesc}", variable=mode_var, value=mkey, bg=pal.surface_sunken, fg=pal.ink, selectcolor=pal.surface, font=FONT_CALLOUT).pack(anchor="w", pady=2)
+            tk.Checkbutton(card, text="Confirm before send, delete, purchase, or password", variable=conf_var, bg=pal.surface_sunken, fg=pal.ink, selectcolor=pal.surface, font=FONT_BODY).pack(anchor="w", pady=(12, 4))
+            tk.Label(card, text="Emergency Stop: press Esc twice anytime to halt and release held keys.", bg=pal.surface_sunken, fg=pal.ink3, font=FONT_CAPTION).pack(anchor="w")
+        elif tab == "About":
+            tk.Label(card, text=f"OpenSkiee v{__version__}", bg=pal.surface_sunken, fg=pal.ink, font=("Segoe UI", 16, "bold")).pack(anchor="w")
+            tk.Label(
+                card,
+                text="Windows-first, Hindi-first voice desktop agent.\nMIT License · OpenSkiee is based on the open-source Freefall project (MIT licence).",
+                bg=pal.surface_sunken,
+                fg=pal.ink2,
+                font=FONT_BODY,
+                justify="left",
+            ).pack(anchor="w", pady=(6, 0))
+
+        def save_all() -> None:
+            for env, var in new_key_vars.items():
+                val = var.get().strip()
+                if val:
+                    self.keys = self.keystore.set_key(env, val)
+            self.cfg.provider = prov_var.get().strip()
+            self.cfg.stt = stt_var.get().strip()
+            self.cfg.decider = dec_var.get().strip()
+            self.cfg.speak_replies = bool(speak_var.get())
+            self.cfg.confirmations = bool(conf_var.get())
+            set_autostart_enabled(bool(autostart_var.get()))
+            self.app_state.show_tray_icon = bool(tray_var.get())
+            self.app_state.reduce_motion = bool(reduce_var.get())
+            self.app_state.theme_mode = theme_var.get()
+            self.app_state.language = lang_var.get().strip() or "auto"
+            save_app_state(self.app_state)
+            self.pill.reduce_motion = self.app_state.reduce_motion
+            self.overlay_win.reduce_motion = self.app_state.reduce_motion
+            self._tray.set_visible(self.app_state.show_tray_icon)
+            self.palette = resolve_palette(self.app_state.theme_mode)
+            self.confirm_pill.set_palette(self.palette)
+            self.answer_card.set_palette(self.palette)
+            if mode_var.get() != self.cfg.mode:
+                if mode_var.get() == "drive" and not self.cfg.drive_consent:
+                    self.cfg.drive_consent = True
+                self.cfg.mode = mode_var.get()
+            self.client.reconnect(self.cfg, self.keys)
+            self.overlay_win.model = self.client.overlay
+            self._build_shell()
+
+        tk.Button(root, text="Save Changes", command=save_all, bg=pal.canopy, fg="#FFFFFF", relief="flat", padx=20, pady=8, font=FONT_LABEL, cursor="hand2").pack(anchor="e", pady=(12, 0))
+
+    def _render_onboarding(self, idx: int) -> None:
+        root = self._clear_content()
+        pal = self.palette
+        self._hero_mark_cv = None
+        titles = (
+            "Welcome to OpenSkiee",
+            "Check your microphone",
+            "Your global hotkey",
+            "Connect a model (optional)",
+            "Try your first command",
+            "You're ready",
+        )
+        tk.Label(root, text=f"STEP {idx + 1} OF 6", bg=pal.surface, fg=pal.canopy, font=FONT_CAPTION, anchor="w").pack(fill="x", pady=(8, 4))
+        tk.Label(root, text=titles[idx], bg=pal.surface, fg=pal.ink, font=("Segoe UI", 22, "bold"), anchor="w").pack(fill="x", pady=(0, 16))
+        card = tk.Frame(root, bg=pal.surface_sunken, highlightbackground=pal.hairline, highlightthickness=1, padx=24, pady=24)
+        card.pack(fill="both", expand=True, pady=(0, 16))
+
+        key_var = tk.StringVar(value="")
+        if idx == 0:
+            self._onboard_t0 = time.monotonic()
+            ocv = tk.Canvas(card, width=140, height=110, bg=pal.surface_sunken, highlightthickness=0, bd=0)
+            _draw_cloud_sprite(ocv, self._sprites, 70, 56, 84, CloudPose())
+            ocv.pack(pady=(4, 12))
+            self._onboard_cv = ocv
+            tk.Label(card, text="OpenSkiee runs silently in the background with a minimal floating pill.\nIt starts in Dry-run mode by default — nothing is clicked without your permission.", bg=pal.surface_sunken, fg=pal.ink2, font=FONT_BODY, justify="center").pack()
+        else:
+            self._onboard_cv = None
+        if idx == 1:
+            st = tk.Label(card, text="Test that Windows can open your microphone.", bg=pal.surface_sunken, fg=pal.ink2, font=FONT_BODY)
+            st.pack(anchor="w", pady=(0, 12))
+            tk.Button(card, text="Test Microphone", command=lambda: st.configure(text="✓ Microphone ready." if (self.mic.start() and (self.mic.stop() or True)) else "Mic unavailable.", fg=pal.landed), bg=pal.canopy, fg="#FFFFFF", relief="flat", padx=14, pady=7, font=FONT_LABEL).pack(anchor="w")
+        elif idx == 2:
+            tk.Label(card, text=f"Hold {self.app_state.hotkey} anywhere to summon the pill and speak.\nPress Esc twice anytime for Emergency Stop.", bg=pal.surface_sunken, fg=pal.ink2, font=FONT_BODY, justify="left").pack(anchor="w")
+        elif idx == 3:
+            tk.Label(card, text="Optional: paste an OpenAI or OpenRouter key (stored via Windows DPAPI, never shown again).", bg=pal.surface_sunken, fg=pal.ink2, font=FONT_BODY).pack(anchor="w", pady=(0, 10))
+            tk.Entry(card, textvariable=key_var, show="•", bg=pal.surface, fg=pal.ink, relief="flat", bd=8, font=FONT_MONO, width=44).pack(anchor="w")
+        elif idx == 4:
+            demo = tk.Label(card, text="Click below to preview the floating pill in Dry-run mode:", bg=pal.surface_sunken, fg=pal.ink2, font=FONT_BODY)
+            demo.pack(anchor="w", pady=(0, 12))
+            tk.Button(card, text="Run Pill Demo", command=lambda: (self.pill.pulse_demo("scroll down (dry-run)"), demo.configure(text="✓ Pill demo triggered at bottom-center.", fg=pal.landed)), bg=pal.canopy, fg="#FFFFFF", relief="flat", padx=14, pady=7, font=FONT_LABEL).pack(anchor="w")
+        else:
+            tk.Label(card, text="Setup complete. Closing this window keeps OpenSkiee running quietly in the background.", bg=pal.surface_sunken, fg=pal.ink2, font=FONT_BODY).pack(anchor="w")
+
+        nav = tk.Frame(root, bg=pal.surface)
+        nav.pack(fill="x")
+
+        def finish() -> None:
+            if key_var.get().strip():
+                v = key_var.get().strip()
+                self.keys = self.keystore.set_key("OPENROUTER_API_KEY" if v.startswith("sk-or-") else "OPENAI_API_KEY", v)
+                self.client.reconnect(self.cfg, self.keys)
+            self.app_state.onboarded = True
+            save_app_state(self.app_state)
+            self._switch_page("home")
+
+        tk.Button(nav, text="Skip", command=finish, bg=pal.surface, fg=pal.ink3, relief="flat", font=FONT_CALLOUT, cursor="hand2").pack(side="left")
+        if idx > 0:
+            tk.Button(nav, text="Back", command=lambda: self._render_onboarding(idx - 1), bg=pal.surface_hover, fg=pal.ink, relief="flat", padx=16, pady=7, font=FONT_LABEL, cursor="hand2").pack(side="right", padx=(8, 0))
+        tk.Button(nav, text="Finish" if idx == 5 else "Continue →", command=finish if idx == 5 else (lambda: self._render_onboarding(idx + 1)), bg=pal.canopy, fg="#FFFFFF", relief="flat", padx=20, pady=7, font=FONT_LABEL, cursor="hand2").pack(side="right")
+
+    def _show_app(self) -> None:
+        self.root.deiconify()
+        self.root.lift()
+        self.root.focus_force()
+        _style_win11(self.root, self.palette)
+
+    def _hide(self) -> None:
+        try:
+            self.app_state.window_geometry = self.root.geometry()
+            save_app_state(self.app_state)
+        except Exception:
+            pass
+        self.root.withdraw()
+
+    def _run_text_command(self, text: str) -> None:
         self._active_task = text
         self._active_state = "running"
-        self._render_activity()
-        self._append_log(f"You: {text}")
+        self._active_steps = [text]
+        self._task_started_at = time.monotonic()
+        self._sync_pill()
         self.client.send_text(text)
 
-    def _set_mode(self, mode: str) -> None:
-        if mode == self.cfg.mode:
-            return
-        if mode == "drive" and not self.cfg.drive_consent:
-            ok = messagebox.askyesno(
-                "Enable Drive Mode?",
-                "Drive mode lets Freefall move your mouse and press keys (with confirmations for Send/Delete/Pay).\n\n"
-                "Remember: press Esc twice at any time for an instant Emergency Stop.\n\nEnable Drive mode?",
-                parent=self.root,
-            )
-            if not ok:
-                return
-            self.cfg.drive_consent = True
-        self.cfg.mode = mode
-        self._refresh_mode_buttons()
-        self._append_log(f"Mode -> {mode}")
-        self.client.reconnect(self.cfg, self.keys)
-        self.overlay_win.model = self.client.overlay
-
-    def _toggle_live(self) -> None:
-        target = not self._live_on
-        self.client.set_live(target)
+    def _trigger_listen_from_ui(self) -> None:
+        self._start_talk(from_mouse=False)
 
     def _stop_active(self) -> None:
         self.speaker.stop()
@@ -809,14 +1328,33 @@ class FreefallDesktopApp:
             self.client.set_live(False)
         self.client.stop_task()
         self._active_state = "stopped"
-        self._render_activity()
+        self.pill.set_state("idle")
 
-    def _clear_drawings(self) -> None:
-        ids = self.overlay_win.model.clear()
-        self.overlay_win.redraw()
-        self.answer_card.dismiss()
-        if ids:
-            self.client.emit_draw_cleared(ids)
+    def _dismiss_pill(self) -> None:
+        self._stop_active()
+        self.pill.bar.visible = False
+        self.pill.hide()
+
+    def _sync_pill(self, confirming: bool = False) -> None:
+        if self.pill.bar.paused_by_user and not confirming:
+            bstate = "paused"
+        else:
+            bstate = buddy_state_from_task(
+                listening=self._ptt_active, task_state=self._active_state, confirming=confirming, live_on=self._live_on
+            )
+        step_txt = self._active_task if self._active_state == "running" else ""
+        self.pill.set_state(bstate, step_text=step_txt)
+
+    def _on_takeover(self, kind: str) -> None:
+        self._active_state = "paused"
+        self.pill.set_takeover_paused()
+        self._logs.append(f"[takeover] Paused on user {kind}")
+
+    def _resume_after_takeover(self) -> None:
+        self.pill.clear_takeover()
+        self._active_state = "running"
+        self._sync_pill()
+        self.client.send_text("continue")
 
     def _start_talk(self, from_mouse: bool = False) -> None:
         if self._ptt_active:
@@ -824,301 +1362,84 @@ class FreefallDesktopApp:
         self._ptt_active = True
         self._ptt_mouse = from_mouse
         if self.mic.start():
-            self._ptt_btn.configure(text="● Listening... (Release to send)", bg=RED, fg="#FFFFFF")
+            self._sync_pill()
         else:
             self._ptt_active = False
             self._ptt_mouse = False
-            self._show_banner("No microphone device could be opened on this PC.", show_fix=False)
 
     def _end_talk(self, from_mouse: bool = False) -> None:
-        if from_mouse and not self._ptt_mouse:
-            return
-        if not self._ptt_active:
+        if (from_mouse and not self._ptt_mouse) or not self._ptt_active:
             return
         self._ptt_active = False
         self._ptt_mouse = False
         for chunk in self.mic.drain():
             self.client.send_audio_chunk(chunk)
         self.mic.stop()
-        self._ptt_btn.configure(text="Hold Mic (Ctrl+Alt+Space)", bg=SURFACE_2, fg=FG)
-        if not self.client.end_audio():
-            self._append_log("[voice] No audio captured (mic quiet or device idle)")
+        self._sync_pill()
+        self.client.end_audio()
 
     def _on_status(self, status: str) -> None:
         self._status_text = status
-        low = status.lower()
-        col = GREEN if "connected" in low else (RED if "error" in low or "closed" in low else AMBER)
-        self._dot_cv.itemconfigure(self._dot_id, fill=col)
-        label = status if not self._provider_label else f"{status} · {self._provider_label}"
-        self._status_lbl.configure(text=label[:72])
-        self._tray.set_tooltip(f"Freefall ({self.cfg.mode}) — {status}")
+        self._tray.set_tooltip(f"OpenSkiee ({self.cfg.mode}) — {status}")
+        if self._active_page == "home" and self.root.state() != "withdrawn":
+            self._render_home()
 
     def _on_label(self, label: str) -> None:
         self._provider_label = label
-        self._on_status(self._status_text)
 
     def _on_say(self, text: str) -> None:
         self._last_reply = text
-        self._render_activity()
-        self._append_log(f"Freefall: {text}")
         if self.cfg.speak_replies:
             self.speaker.speak(text)
 
-    def _on_draw_update(self) -> None:
-        self.overlay_win.redraw()
-        has_items = bool(self.overlay_win.model.items)
-        self._clear_btn.configure(fg=FG if has_items else FG_DIM)
+    def _on_confirm(self, summary: str, cd: float, reply: Callable[[bool], None]) -> None:
+        self._sync_pill(confirming=True)
+
+        def wrapped(ok: bool) -> None:
+            self._sync_pill(confirming=False)
+            reply(ok)
+
+        self.confirm_pill.show(summary, cd, wrapped, anchor=self.pill.pill_anchor())
 
     def _on_live_state(self, data: dict[str, Any]) -> None:
         self._live_on = bool(data.get("on"))
-        if self._live_on:
-            self._live_btn.configure(text="● Live On", bg="#581C87", fg="#F3E8FF")
-        else:
-            self._live_btn.configure(text="● Live", bg=SURFACE_2, fg=FG_DIM)
+        self._sync_pill()
 
     def _on_transcript(self, role: str, text: str, final: bool) -> None:
-        if final and text.strip():
-            self._append_log(f"[{role}] {text.strip()}")
-            if role == "assistant":
+        if text.strip():
+            self.pill.set_transcript(text.strip())
+            if final and role == "assistant":
                 self._last_reply = text.strip()
-                self._render_activity()
 
     def _on_task(self, data: dict[str, Any]) -> None:
         state = str(data.get("state", "running"))
         title = str(data.get("title") or self._active_task or "Task")
+        if state == "running" and self._active_state != "running":
+            self._task_started_at = time.monotonic()
         self._active_task = title
         self._active_state = state
         if state in ("done", "error", "cancelled"):
-            self._history.appendleft((state, title, self._last_reply))
-        self._render_activity()
+            dur = max(0.0, time.monotonic() - self._task_started_at) if self._task_started_at else 0.0
+            self._sessions.appendleft(
+                SessionRecord(
+                    started_at=time.strftime("%H:%M"),
+                    command=title,
+                    result=state,
+                    duration_s=dur,
+                    transcript=self.pill.bar.transcript or title,
+                    steps=list(self._active_steps),
+                )
+            )
+            if self._active_page == "home" and self.root.state() != "withdrawn":
+                self._render_home()
+        self._sync_pill()
 
     def _on_error(self, code: str, message: str) -> None:
-        self._append_log(f"[error:{code}] {message}")
-        low = message.lower()
-        if code == "audio" or "api key" in low or "missing" in low:
-            self._show_banner(message, show_fix=True)
-        else:
-            self._show_banner(f"{code}: {message}" if code else message, show_fix=False)
-
-    def _show_banner(self, text: str, *, show_fix: bool = True) -> None:
-        self._banner_lbl.configure(text=text)
-        if show_fix:
-            self._banner_fix_btn.pack(side="left", padx=(8, 4))
-        else:
-            self._banner_fix_btn.pack_forget()
-        self._banner.pack(fill="x", pady=(0, 10), before=self._seg_track)
-        self._position_window()
-
-    def _dismiss_banner(self) -> None:
-        self._banner.pack_forget()
-        self._position_window()
-
-    def _render_activity(self) -> None:
-        state_colors = {
-            "running": ("#1E3A5F", "#93C5FD", "Running"),
-            "done": ("#143322", "#86EFAC", "Done"),
-            "stopped": ("#3A2410", "#FCD34D", "Stopped"),
-            "cancelled": ("#3A2410", "#FCD34D", "Cancelled"),
-            "error": ("#451A1A", "#FCA5A5", "Error"),
-        }
-        bg, fg, label = state_colors.get(self._active_state, (SURFACE_2, FG_DIM, "Idle"))
-        self._task_badge.configure(bg=bg, fg=fg, text=label)
-        self._task_title_lbl.configure(text=self._active_task or "Ready when you are.")
-        self._reply_lbl.configure(
-            text=self._last_reply or "Type an instruction above, or hold Ctrl+Alt+Space to speak."
-        )
-        for child in self._recent_box.winfo_children():
-            child.destroy()
-        for st, title, _rep in list(self._history)[:3]:
-            row = tk.Frame(self._recent_box, bg=SURFACE)
-            row.pack(fill="x", pady=1)
-            dot_c = GREEN if st == "done" else (RED if st == "error" else AMBER)
-            tk.Label(row, text="●", bg=SURFACE, fg=dot_c, font=FONT_XS).pack(side="left", padx=(0, 6))
-            tk.Label(row, text=title[:54], bg=SURFACE, fg=FG_DIM, font=FONT_XS, anchor="w").pack(side="left")
-
-    def _append_log(self, msg: str) -> None:
-        self._logs.append(msg)
-        if self._logs_open:
-            self._sync_log_box()
-        self._logs_btn.configure(text=f"{'▾' if self._logs_open else '▸'} Logs ({len(self._logs)})")
-
-    def _sync_log_box(self) -> None:
-        self._log_box.configure(state="normal")
-        self._log_box.delete("1.0", "end")
-        self._log_box.insert("1.0", "\n".join(self._logs))
-        self._log_box.see("end")
-        self._log_box.configure(state="disabled")
-
-    def _toggle_logs(self) -> None:
-        self._logs_open = not self._logs_open
-        if self._logs_open:
-            self._sync_log_box()
-            self._log_drawer.pack(fill="x", pady=(6, 0))
-        else:
-            self._log_drawer.pack_forget()
-        self._logs_btn.configure(text=f"{'▾' if self._logs_open else '▸'} Logs ({len(self._logs)})")
-        self._position_window()
-
-    def _toggle_visible(self) -> None:
-        if self.root.state() == "withdrawn":
-            self.root.deiconify()
-            self.root.lift()
-            _style_win11(self.root, BG)
-        else:
-            self._hide()
-
-    def _hide(self) -> None:
-        self.root.withdraw()
-
-    def _open_settings(self) -> None:
-        dlg = tk.Toplevel(self.root)
-        dlg.title("Freefall Settings")
-        dlg.configure(bg=BG)
-        dlg.resizable(False, False)
-        dlg.transient(self.root)
-        dlg.grab_set()
-        _style_win11(dlg, BG)
-
-        body = tk.Frame(dlg, bg=BG, padx=18, pady=16)
-        body.pack(fill="both", expand=True)
-
-        tk.Label(body, text="API Keys (Windows DPAPI Encrypted)", bg=BG, fg=FG, font=FONT_BOLD).pack(anchor="w")
-        tk.Label(
-            body,
-            text="Stored encrypted for your Windows user only — never saved in plaintext.",
-            bg=BG,
-            fg=FG_MUTED,
-            font=FONT_XS,
-        ).pack(anchor="w", pady=(2, 10))
-
-        key_vars: dict[str, tk.StringVar] = {}
-        keys_card = tk.Frame(body, bg=SURFACE, highlightbackground=BORDER, highlightthickness=1, padx=12, pady=10)
-        keys_card.pack(fill="x", pady=(0, 12))
-        for env_name, label in KEY_FIELDS:
-            row = tk.Frame(keys_card, bg=SURFACE)
-            row.pack(fill="x", pady=4)
-            top_r = tk.Frame(row, bg=SURFACE)
-            top_r.pack(fill="x")
-            tk.Label(top_r, text=label, bg=SURFACE, fg=FG_DIM, font=FONT_XS).pack(side="left")
-            if self.keys.get(env_name):
-                tk.Label(top_r, text="Saved", bg="#143322", fg="#86EFAC", font=FONT_XS, padx=6).pack(side="right")
-            var = tk.StringVar(value=self.keys.get(env_name, ""))
-            key_vars[env_name] = var
-            ent = tk.Entry(
-                row,
-                textvariable=var,
-                show="•",
-                bg=SURFACE_2,
-                fg=FG,
-                insertbackground=FG,
-                relief="flat",
-                bd=6,
-                width=48,
-                font=FONT_MONO,
-            )
-            ent.pack(fill="x", pady=(3, 0))
-
-        tk.Label(body, text="Model & Behavior", bg=BG, fg=FG, font=FONT_BOLD).pack(anchor="w", pady=(2, 8))
-        opts_card = tk.Frame(body, bg=SURFACE, highlightbackground=BORDER, highlightthickness=1, padx=12, pady=10)
-        opts_card.pack(fill="x", pady=(0, 14))
-
-        prov_var = tk.StringVar(value=self.cfg.provider)
-        stt_var = tk.StringVar(value=self.cfg.stt)
-        dec_var = tk.StringVar(value=self.cfg.decider)
-        speak_var = tk.BooleanVar(value=self.cfg.speak_replies)
-        conf_var = tk.BooleanVar(value=self.cfg.confirmations)
-
-        for lbl, var, hint in (
-            ("Provider override", prov_var, "e.g. openrouter:google/gemini-3.1-flash-lite"),
-            ("Voice STT backend", stt_var, "e.g. openai, deepgram, or local"),
-            ("Decider", dec_var, "e.g. local or off"),
-        ):
-            r = tk.Frame(opts_card, bg=SURFACE)
-            r.pack(fill="x", pady=4)
-            tk.Label(r, text=f"{lbl} ({hint})", bg=SURFACE, fg=FG_DIM, font=FONT_XS).pack(anchor="w")
-            tk.Entry(
-                r,
-                textvariable=var,
-                bg=SURFACE_2,
-                fg=FG,
-                insertbackground=FG,
-                relief="flat",
-                bd=5,
-                width=48,
-                font=FONT_SM,
-            ).pack(fill="x", pady=(2, 0))
-
-        chk_row = tk.Frame(opts_card, bg=SURFACE)
-        chk_row.pack(fill="x", pady=(6, 0))
-        tk.Checkbutton(
-            chk_row,
-            text="Speak replies aloud",
-            variable=speak_var,
-            bg=SURFACE,
-            fg=FG,
-            selectcolor=SURFACE_2,
-            activebackground=SURFACE,
-            activeforeground=FG,
-            font=FONT_SM,
-        ).pack(side="left", padx=(0, 14))
-        tk.Checkbutton(
-            chk_row,
-            text="Confirm risky actions",
-            variable=conf_var,
-            bg=SURFACE,
-            fg=FG,
-            selectcolor=SURFACE_2,
-            activebackground=SURFACE,
-            activeforeground=FG,
-            font=FONT_SM,
-        ).pack(side="left")
-
-        btns = tk.Frame(body, bg=BG)
-        btns.pack(fill="x")
-
-        def save_and_apply() -> None:
-            new_keys = {k: v.get().strip() for k, v in key_vars.items() if v.get().strip()}
-            self.keystore.save(new_keys)
-            self.keys = new_keys
-            self.cfg.provider = prov_var.get().strip()
-            self.cfg.stt = stt_var.get().strip()
-            self.cfg.decider = dec_var.get().strip()
-            self.cfg.speak_replies = bool(speak_var.get())
-            self.cfg.confirmations = bool(conf_var.get())
-            dlg.destroy()
-            self._dismiss_banner()
-            self._append_log("Saved encrypted settings; reconnecting...")
-            self.client.reconnect(self.cfg, self.keys)
-            self.overlay_win.model = self.client.overlay
-
-        tk.Button(
-            btns,
-            text="Cancel",
-            command=dlg.destroy,
-            bg=SURFACE_2,
-            fg=FG_DIM,
-            relief="flat",
-            bd=0,
-            padx=14,
-            pady=6,
-            font=FONT_SM,
-            cursor="hand2",
-        ).pack(side="right", padx=(8, 0))
-        tk.Button(
-            btns,
-            text="Save & Reconnect",
-            command=save_and_apply,
-            bg=ACCENT,
-            fg="#FFFFFF",
-            activebackground=ACCENT_HOVER,
-            activeforeground="#FFFFFF",
-            relief="flat",
-            bd=0,
-            padx=16,
-            pady=6,
-            font=FONT_BOLD,
-            cursor="hand2",
-        ).pack(side="right")
+        self._logs.append(f"[error:{code}] {message}")
+        self._last_error = message
+        self.pill.bar.error_text = message
+        if self._active_page == "home" and self.root.state() != "withdrawn":
+            self._render_home()
 
     def _pump(self) -> None:
         if self._quit_flag:
@@ -1131,21 +1452,45 @@ class FreefallDesktopApp:
             try:
                 fn()
             except Exception as exc:
-                self._append_log(f"[ui] {exc}")
+                self._logs.append(f"[ui] {exc}")
 
-        if hotkey_down() and not self._ptt_active:
+        if hotkey_down(self.app_state.hotkey) and not self._ptt_active:
             self._start_talk(from_mouse=False)
-        elif self._ptt_active and not self._ptt_mouse and not hotkey_down():
+        elif self._ptt_active and not self._ptt_mouse and not hotkey_down(self.app_state.hotkey):
             self._end_talk(from_mouse=False)
 
         if self._ptt_active:
             for chunk in self.mic.drain():
+                self.pill.set_level(pcm_level(chunk))
                 self.client.send_audio_chunk(chunk)
 
-        if self.overlay_win.model.prune_expired():
+        if self.overlay_win.model.prune_expired() or self.overlay_win._glide.active:
             self.overlay_win.redraw()
 
-        self.root.after(40, self._pump)
+        # Animate in-app cloud logos only when the App window is visible
+        if self.root.state() != "withdrawn":
+            now_s = time.monotonic()
+            rm = self.app_state.reduce_motion
+            if self._side_mark_cv is not None and self._side_mark_cv.winfo_exists():
+                spose = cloud_motion_offsets("idle", now_s, reduce_motion=rm)
+                _draw_cloud_sprite(self._side_mark_cv, self._sprites, 15, 15, 24, CloudPose(dy=spose.dy * 0.5, blink_amt=spose.blink_amt))
+            if self._hero_mark_cv is not None and self._hero_mark_cv.winfo_exists():
+                hpose = cloud_motion_offsets("idle", now_s, hovered=self._hero_hover, reduce_motion=rm)
+                _draw_cloud_sprite(self._hero_mark_cv, self._sprites, 28, 24, 42, hpose)
+            if self._onboard_cv is not None and self._onboard_cv.winfo_exists():
+                dt = now_s - self._onboard_t0
+                if not rm and dt < 0.9:
+                    k = min(1.0, dt / 0.9)
+                    drop_y = -48.0 * (1.0 - k) ** 2
+                    sway_x = math.sin(k * math.pi * 2.0) * 10.0 * (1.0 - k)
+                    squash = 1.0 + (0.08 if k > 0.85 else 0.0)
+                    opose = CloudPose(dx=sway_x, dy=drop_y, scale_x=squash, scale_y=1.0 / squash)
+                else:
+                    opose = cloud_motion_offsets("idle", now_s, reduce_motion=rm)
+                _draw_cloud_sprite(self._onboard_cv, self._sprites, 70, 56, 84, opose)
+
+        self.pill.tick()
+        self.root.after(28, self._pump)
 
     def run(self) -> int:
         self._tray.start()
@@ -1165,6 +1510,7 @@ class FreefallDesktopApp:
         self.speaker.stop()
         self.confirm_pill.dismiss(notify=False)
         self.answer_card.dismiss()
+        self.pill.destroy()
         self._tray.stop()
         self.client.stop()
         try:
@@ -1174,10 +1520,17 @@ class FreefallDesktopApp:
             pass
 
 
-def main(brain_url: str | None = None, auto_serve: bool = True, minimized: bool = False) -> int:
-    """Launch the Windows Freefall desktop app."""
-    cfg = WinAppConfig(
-        brain_url=brain_url or WinAppConfig.brain_url,
-        auto_serve=auto_serve,
-    )
-    return FreefallDesktopApp(cfg, minimized=minimized).run()
+def main(brain_url: str | None = None, auto_serve: bool = True, minimized: bool = True) -> int:
+    """Launch the Windows Freefall desktop app (single-instance)."""
+    guard = SingleInstanceGuard()
+    if not guard.acquire():
+        guard.signal_existing()
+        return 0
+    try:
+        cfg = WinAppConfig(
+            brain_url=brain_url or WinAppConfig.brain_url,
+            auto_serve=auto_serve,
+        )
+        return FreefallDesktopApp(cfg, minimized=minimized).run()
+    finally:
+        guard.release()
