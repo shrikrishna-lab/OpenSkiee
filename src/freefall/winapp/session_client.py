@@ -97,7 +97,11 @@ def launch_app(name: str) -> None:
     allowed = {
         "notepad": [system / "notepad.exe"],
         "calculator": [system / "calc.exe"],
-        "chrome": [Path(os.environ[k]) / chrome for k in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA") if k in os.environ],
+        "chrome": [
+            Path(os.environ[k]) / chrome
+            for k in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA")
+            if k in os.environ
+        ],
     }
     key = name.strip().casefold()
     paths = allowed.get("chrome" if key == "google chrome" else key, [])
@@ -366,6 +370,7 @@ class BrainSessionClient:
             connect_kw: dict[str, Any] = {"max_size": 8 << 20}
             if _is_loopback(host):
                 connect_kw["proxy"] = None
+
             async def _open_ws():
                 try:
                     return await connect(self.cfg.brain_url, **connect_kw).__aenter__()
@@ -497,7 +502,9 @@ class BrainSessionClient:
                 if keep:
                     jpeg = encode_jpeg(img, self.cfg.jpeg_quality)
                     fw, fh = img.width, img.height
-                    self._last_frame = type("F", (), {"width": fw, "height": fh, "display": disp, "t": self._clock.now()})()
+                    self._last_frame = type(
+                        "F", (), {"width": fw, "height": fh, "display": disp, "t": self._clock.now()}
+                    )()
                     await self._send_media(1, jpeg)
                     await self._send_json(
                         "media.frame.meta",
@@ -587,7 +594,24 @@ class BrainSessionClient:
             if not isinstance(parsed, Command):
                 results.append({"cmd_id": cid, "ok": False, "at": self._clock.now(), "error": "bad_command"})
                 continue
-            if parsed.verb in ("clear", "erase", "box", "ellipse", "circle", "line", "arrow", "stroke", "pen", "marker", "step", "label", "text", "card", "point_at", "answer"):
+            if parsed.verb in (
+                "clear",
+                "erase",
+                "box",
+                "ellipse",
+                "circle",
+                "line",
+                "arrow",
+                "stroke",
+                "pen",
+                "marker",
+                "step",
+                "label",
+                "text",
+                "card",
+                "point_at",
+                "answer",
+            ):
                 err = self.overlay.apply_command(parsed)
                 if parsed.verb == "answer" and err is None:
                     self.callbacks.on_answer(str(parsed.args.get("text", "")))
@@ -611,9 +635,7 @@ class BrainSessionClient:
 
                     x, y = Mapping.for_frame(self._last_frame).to_global(px, py)
                     px, py = round(x), round(y)
-                self.overlay.apply_command(
-                    Command("point_at", {"x": px, "y": py, "ttl_s": 1.2}, f"point_at {px} {py}")
-                )
+                self.overlay.apply_command(Command("point_at", {"x": px, "y": py, "ttl_s": 1.2}, f"point_at {px} {py}"))
                 self.callbacks.on_draw_update()
                 if mode == "drive":
                     await asyncio.sleep(0.15)  # let Tk paint before posting the click
@@ -629,7 +651,7 @@ class BrainSessionClient:
                     if self._killswitch.stopped:
                         raise OSError("Emergency stop is active")
                     launch_app(parsed.args["text"])
-                    results.append({"cmd_id": cid, "ok": True, "at": self._clock.now(), "observed": {"via":"app"}})
+                    results.append({"cmd_id": cid, "ok": True, "at": self._clock.now(), "observed": {"via": "app"}})
                 except OSError as exc:
                     results.append({"cmd_id": cid, "ok": False, "at": self._clock.now(), "error": str(exc)})
             else:

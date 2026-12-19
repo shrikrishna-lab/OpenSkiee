@@ -21,29 +21,29 @@ from freefall.server.dispatch import WireGate
 from freefall.server.session import Session
 
 MAC_SPLITS = [
-    # public #332's own cases
-    ["hold cmd", "press delete"],
-    ["hold rightcmd", "press delete"],
-    ["hold cmd", "hold shift", "press delete"],
-    ["hold cmd", "hold option", "press delete"],
-    ["hold cmd", "hold delete"],
+    # public #332's own cases ("backspace" is canonical "delete" on every host)
+    ["hold cmd", "press backspace"],
+    ["hold rightcmd", "press backspace"],
+    ["hold cmd", "hold shift", "press backspace"],
+    ["hold cmd", "hold option", "press backspace"],
+    ["hold cmd", "hold backspace"],
     # reverse order: the key is down first, the modifier joins it
-    ["hold delete", "press cmd"],
-    ["hold delete", "hold cmd"],
+    ["hold backspace", "press cmd"],
+    ["hold backspace", "hold cmd"],
     ["hold backspace", "hold command"],
     # modifier orders and right-hand keys
-    ["hold shift", "hold cmd", "press delete"],
-    ["hold option", "hold rightcmd", "press delete"],
-    ["hold rightcmd", "hold rightshift", "press delete"],
+    ["hold shift", "hold cmd", "press backspace"],
+    ["hold option", "hold rightcmd", "press backspace"],
+    ["hold rightcmd", "hold rightshift", "press backspace"],
     # mixed: part held, part pressed
-    ["hold cmd", "press shift+delete"],
-    ["hold cmd", "press option+delete"],
+    ["hold cmd", "press shift+backspace"],
+    ["hold cmd", "press option+backspace"],
     # split across other actions
-    ["hold cmd", "wait 100", "press delete"],
-    ["hold cmd", "move 10 10", "hold mouse", "press delete"],
-    ["hold cmd", "press q", "press delete"],
-    ["hold cmd", "hold shift", "release shift", "press delete"],
-    ["hold cmd", "move 10 10", "hold mouse", "release mouse", "press delete"],
+    ["hold cmd", "wait 100", "press backspace"],
+    ["hold cmd", "move 10 10", "hold mouse", "press backspace"],
+    ["hold cmd", "press q", "press backspace"],
+    ["hold cmd", "hold shift", "release shift", "press backspace"],
+    ["hold cmd", "move 10 10", "hold mouse", "release mouse", "press backspace"],
 ]
 
 PC_SPLITS = [
@@ -99,7 +99,7 @@ def test_holding_a_key_that_is_not_a_modifier_gets_a_risk_check():
         for line in ("hold cmd", "hold shift", "hold up", "release all"):
             assert (await g.check(parse_line(line))).action == "allow"
         assert decider.calls == []
-        held = await g.check(parse_line("hold delete"), None, "Task: clear the list")  # nothing else held
+        held = await g.check(parse_line("hold backspace"), None, "Task: clear the list")  # nothing else held
         return decider.calls, held
 
     calls, held = asyncio.run(go())
@@ -136,9 +136,9 @@ def wire_check(reported, lines, confirmations=True):
 @pytest.mark.parametrize("reported", [["cmd"], ["rightcmd"], ["shift", "cmd"]])
 def test_a_key_the_client_reports_held_counts_for_the_gate(reported):
     # Platform's desync: a reconnect with cmd still down.
-    verdicts, asked = wire_check(reported, ["press delete"])
+    verdicts, asked = wire_check(reported, ["press backspace"])
     assert verdicts[0].action == "deny" and verdicts[0].reason.startswith("deletes:")
-    assert asked and asked[0][0] == "press delete"
+    assert asked and asked[0][0] == "press backspace"
 
 
 def test_a_reported_mouse_button_makes_release_all_a_checked_release():
@@ -152,39 +152,39 @@ def test_a_reported_mouse_button_makes_release_all_a_checked_release():
 
 
 def test_nothing_reported_and_nothing_held_leaves_a_plain_delete():
-    verdicts, asked = wire_check([], ["press delete"])
+    verdicts, asked = wire_check([], ["press backspace"])
     assert verdicts[0].action == "allow" and asked == []
 
 
 def test_an_unreadable_held_report_fails_closed():
-    verdicts, asked = wire_check("cmd", ["press delete"])
+    verdicts, asked = wire_check("cmd", ["press backspace"])
     assert verdicts[0].action == "deny"
 
 
 # ------------------------------------------------ controls
 @pytest.mark.parametrize("release", ["release cmd", "release all"])
 def test_letting_go_of_cmd_first_leaves_a_plain_delete(release):
-    verdicts = asyncio.run(in_order(gate(), ["hold cmd", release, "press delete"]))
+    verdicts = asyncio.run(in_order(gate(), ["hold cmd", release, "press backspace"]))
     assert [v.action for v in verdicts] == ["allow", "allow", "allow"]
 
 
 def test_a_declined_hold_is_not_held():
     async def go():
         g = gate()
-        await g.check(parse_line("hold delete"))
+        await g.check(parse_line("hold backspace"))
         declined = await g.check(parse_line("hold cmd"))  # asks (cmd joins delete), nobody confirms
-        return declined, g.held, await g.check(parse_line("release delete"))
+        return declined, g.held, await g.check(parse_line("release backspace"))
 
     declined, held, _ = asyncio.run(go())
     assert declined.action == "deny" and "cmd" not in held
 
 
 def test_confirmations_off_allows_and_names_the_shortcut():
-    verdicts = asyncio.run(in_order(gate(confirmations=False), ["hold cmd", "press delete"]))
+    verdicts = asyncio.run(in_order(gate(confirmations=False), ["hold cmd", "press backspace"]))
     assert verdicts[-1].action == "allow"
     assert verdicts[-1].reason == "deletes: cmd+delete (confirmations off)"
 
 
-@pytest.mark.parametrize("lines", [["hold cmd", "press q"], ["hold shift", "press delete"], ["hold cmd", "hold up"]])
+@pytest.mark.parametrize("lines", [["hold cmd", "press q"], ["hold shift", "press backspace"], ["hold cmd", "hold up"]])
 def test_held_keys_that_make_no_delete_shortcut_do_not_ask(lines):
     assert [v.action for v in asyncio.run(in_order(gate(), lines))] == ["allow"] * len(lines)

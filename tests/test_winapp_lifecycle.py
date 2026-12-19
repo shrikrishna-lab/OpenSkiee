@@ -1,4 +1,5 @@
 """OpenSkiee tray and relaunch regressions."""
+
 import queue
 import sys
 import threading

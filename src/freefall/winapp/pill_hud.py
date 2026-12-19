@@ -12,12 +12,12 @@ from __future__ import annotations
 
 import math
 
-import numpy as np
-
 TAU = math.tau
 
 
 def sstep(edge0, edge1, x):
+    import numpy as np
+
     t = (x - edge0) / (edge1 - edge0)
     t = np.clip(t, 0.0, 1.0)
     return t * t * (3.0 - 2.0 * t)
@@ -25,6 +25,8 @@ def sstep(edge0, edge1, x):
 
 def rounded_box(point, half_size, radius):
     """Signed distance to a rounded box; ``point`` (..., 2) pt, y down."""
+    import numpy as np
+
     q = np.abs(point) - np.asarray(half_size, dtype=float) + radius
     sq = np.maximum(q, 0.0)
     corner = np.sqrt((sq * sq).sum(axis=-1))
@@ -69,6 +71,8 @@ class HudUniforms:
 
 def _over(rgb, a, color, alpha_in):
     """Straight-alpha over compositing, exactly like the shader's ``composite``."""
+    import numpy as np
+
     alpha = np.clip(np.asarray(alpha_in, dtype=float), 0.0, 1.0)
     color = np.asarray(color, dtype=float)
     if color.shape != rgb.shape:
@@ -105,18 +109,27 @@ def render_scope_hud(scope, *, ss: int = 3, opacity: float = 1.0, key_rgb=KEY_RG
         if _RENDER_ARGTYPES is None:
             _RENDER_ARGTYPES = [
                 ctypes.POINTER(ctypes.c_float),  # dots
-                ctypes.c_int, ctypes.c_int,      # columns, rows
-                ctypes.c_float, ctypes.c_float,  # width, height
-                ctypes.c_float, ctypes.c_float, ctypes.c_float,  # opacity, scale, softness
-                ctypes.c_float,                  # pitch
-                ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_float,  # glow live cool grid shift
+                ctypes.c_int,
+                ctypes.c_int,  # columns, rows
+                ctypes.c_float,
+                ctypes.c_float,  # width, height
+                ctypes.c_float,
+                ctypes.c_float,
+                ctypes.c_float,  # opacity, scale, softness
+                ctypes.c_float,  # pitch
+                ctypes.c_float,
+                ctypes.c_float,
+                ctypes.c_float,
+                ctypes.c_float,
+                ctypes.c_float,  # glow live cool grid shift
                 ctypes.POINTER(ctypes.c_float),  # base_rgb
                 ctypes.POINTER(ctypes.c_float),  # core_rgb
                 ctypes.POINTER(ctypes.c_float),  # plate
                 ctypes.POINTER(ctypes.c_float),  # rim
-                ctypes.c_int,                    # ss
+                ctypes.c_int,  # ss
                 ctypes.POINTER(ctypes.c_float),  # key_rgb
-                ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
+                ctypes.POINTER(ctypes.c_int),
+                ctypes.POINTER(ctypes.c_int),
             ]
             fn.argtypes = _RENDER_ARGTYPES
             fn.restype = ctypes.c_void_p
@@ -146,14 +159,28 @@ def render_scope_hud(scope, *, ss: int = 3, opacity: float = 1.0, key_rgb=KEY_RG
         out_w = ctypes.c_int(0)
         out_h = ctypes.c_int(0)
         ptr = fn(
-            dots_buf, int(scope.columns), int(scope.rows),
-            float(pose.width), float(pose.height),
+            dots_buf,
+            int(scope.columns),
+            int(scope.rows),
+            float(pose.width),
+            float(pose.height),
             float(max(0.0, min(1.0, pose.opacity * opacity))),
-            float(pose.scale), float(pose.softness),
+            float(pose.scale),
+            float(pose.softness),
             float(scope.tuning.spacing),
-            float(pose.glow), float(pose.live), float(pose.cool), float(pose.grid), float(pose.shift),
-            base_buf, core_buf, plate_buf, rim_buf,
-            int(ss), key_buf, ctypes.byref(out_w), ctypes.byref(out_h),
+            float(pose.glow),
+            float(pose.live),
+            float(pose.cool),
+            float(pose.grid),
+            float(pose.shift),
+            base_buf,
+            core_buf,
+            plate_buf,
+            rim_buf,
+            int(ss),
+            key_buf,
+            ctypes.byref(out_w),
+            ctypes.byref(out_h),
         )
         if not ptr or out_w.value <= 0 or out_h.value <= 0:
             return None
@@ -179,6 +206,7 @@ def render_hud(u, dots, ss=None):
     RGBA uint8 image supersampled ``ss``x; downsample with LANCZOS.
     """
     from PIL import Image
+    import numpy as np
 
     ss = ss or int(round(u.backing_scale))
     scale = max(u.scale, 0.001) * max(u.plate_layout[2], 0.01)
@@ -208,7 +236,8 @@ def render_hud(u, dots, ss=None):
     shadow_rgb = np.array(u.shadow[:3])
     shadow_distance = rounded_box(point_local - np.array([0.0, 3.0]), half_size, radius)
     rgb, a = _over(
-        rgb, a,
+        rgb,
+        a,
         shadow_rgb,
         u.shadow[3] * (0.5 - 0.5 * np.tanh(np.clip(shadow_distance / 6.5, -8.0, 8.0))),
     )
@@ -268,12 +297,12 @@ def render_hud(u, dots, ss=None):
             fresh = np.where(keep, fresh_v, 0.0)
             row = np.abs(center[..., 1]) / half_h
             floor_alpha = unlit * (1.0 - 0.7 * sstep(0.35, 0.95, row)) * presence * u.grid
-            alpha = floor_alpha + (full - floor_alpha) * np.power(
-                power, curve * (1.4 + (1.0 - 1.4) * fresh)
+            alpha = floor_alpha + (full - floor_alpha) * np.power(power, curve * (1.4 + (1.0 - 1.4) * fresh))
+            dot_radius = (
+                (0.25 + 0.17 * np.power(power, 0.6))
+                * (1.0 + ((0.82 + (1.0 - 0.82) * fresh) - 1.0) * sstep(0.03, 0.2, power))
+                * pitch
             )
-            dot_radius = (0.25 + 0.17 * np.power(power, 0.6)) * (
-                1.0 + ((0.82 + (1.0 - 0.82) * fresh) - 1.0) * sstep(0.03, 0.2, power)
-            ) * pitch
             core = np.clip(power * power * 1.1, 0.0, 0.9) * (0.3 + 0.7 * fresh)
             color = base_rgb + (core_rgb - base_rgb) * core[..., None]
             from_center = np.linalg.norm(point_local - center, axis=-1)

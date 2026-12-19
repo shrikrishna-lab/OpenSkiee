@@ -1,4 +1,5 @@
 """Regression checks for OpenSkiee Windows shortcuts and bundle startup."""
+
 from pathlib import Path
 import subprocess
 import sys
@@ -48,15 +49,15 @@ Path(sys.argv[1]).touch()
 time.sleep(40)
 """
     import time
+
     with subprocess.Popen([sys.executable, "-c", program, str(ready)], stdin=subprocess.PIPE) as child:
         try:
             deadline = time.monotonic() + 15
             while not ready.exists() and child.poll() is None and time.monotonic() < deadline:
-                time.sleep(.1)
+                time.sleep(0.1)
             assert ready.exists() and child.poll() is None
             child.stdin.close()
             child.wait(timeout=4)
         finally:
             if child.poll() is None:
                 child.terminate()
-

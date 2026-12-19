@@ -39,7 +39,9 @@ def test_session_brain_raw_populates_element_table_for_risk_floor():
                     "table": "t1",
                     "frame_seq": 1,
                     "frame": [200, 200],
-                    "elements": [{"n": 1, "role": "button", "title": "Delete account", "x": 10, "y": 10, "w": 60, "h": 30}],
+                    "elements": [
+                        {"n": 1, "role": "button", "title": "Delete account", "x": 10, "y": 10, "w": 60, "h": 30}
+                    ],
                 }
             )
             s.ring.push(Frame(b"x", 200, 200, 0.1, 1))

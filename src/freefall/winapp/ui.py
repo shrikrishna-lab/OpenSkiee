@@ -26,17 +26,11 @@ from .overlay import DrawOverlayWindow, OverlayModel
 from .secrets import KeyStore
 from . import app_glass
 from .studio import (
-    FONT,
     GlassCard,
-    GlassInput,
     Studio,
     _PillButton,
-    _SegmentedControl,
     _Toggle,
-    _card,
     _choice_bar,
-    _draw_icon,
-    _entry_field,
     _glass_input,
     _keycap,
     _remove_trace,
@@ -44,7 +38,6 @@ from .studio import (
 from .session_client import AppCallbacks, BrainSessionClient, WinAppConfig
 from .single_instance import SingleInstanceGuard
 from .theme import (
-    BUDDY_WORDS,
     DARK_PALETTE,
     FONT_BODY,
     FONT_CALLOUT,
@@ -55,22 +48,15 @@ from .theme import (
     FONT_MONO_STRONG,
     KEY_FIELDS,
     MODE_META,
-    PILL_BORDER,
-    PILL_EDGE,
-    PILL_FILL,
-    PILL_SUB_BORDER,
-    PILL_SUB_FILL,
     Palette,
     VoiceBarState,
     blend_hex,
-    buddy_colors,
     buddy_state_from_task,
     countdown_arc_extent,
     parse_answer_blocks,
     pcm_level,
     resolve_palette,
     rounded_rect_points,
-    status_display,
 )
 from .dot_scope import (
     create_dot_scope,
@@ -80,7 +66,6 @@ from .dot_scope import (
     PROCESSING,
     DONE,
     FAILED,
-    DotScopeTuning,
 )
 from .pill_chrome import button_image, card_image, chip_image, paste_centered
 from .pill_hud import KEY_COLOR, KEY_RGB, HudUniforms, render_hud, render_scope_hud
@@ -162,7 +147,9 @@ def _rounded_button(
         cv.delete("all")
         fill = hover_bg if (state["hover"] or state["pressed"]) else bg
         inset = 2 if state["pressed"] else 1
-        pts = rounded_rect_points(inset, inset, width - inset, height - inset, max(4, radius - (1 if state["pressed"] else 0)))
+        pts = rounded_rect_points(
+            inset, inset, width - inset, height - inset, max(4, radius - (1 if state["pressed"] else 0))
+        )
         cv.create_polygon(pts, fill=fill, outline=outline or fill, width=1, smooth=True)
         cv.create_text(width // 2, height // 2, text=text, fill=fg, font=font)
 
@@ -210,8 +197,13 @@ class _SettingsRailItem(tk.Canvas):
         selected: bool = False,
     ):
         super().__init__(
-            parent, width=196, height=40, bg=pal.surface_sunken,
-            highlightthickness=0, bd=0, cursor="hand2",
+            parent,
+            width=196,
+            height=40,
+            bg=pal.surface_sunken,
+            highlightthickness=0,
+            bd=0,
+            cursor="hand2",
         )
         self._label = label
         self._command = command
@@ -375,24 +367,44 @@ class ConfirmationPill:
 
         ring_cv = tk.Canvas(pill, width=24, height=24, bg=pal.surface_sunken, highlightthickness=0, bd=0)
         ring_cv.create_oval(2, 2, 22, 22, outline=pal.hairline_strong, width=2.2)
-        self._arc_id = ring_cv.create_arc(2, 2, 22, 22, start=90, extent=359.9, style="arc", outline=pal.hold, width=2.2)
+        self._arc_id = ring_cv.create_arc(
+            2, 2, 22, 22, start=90, extent=359.9, style="arc", outline=pal.hold, width=2.2
+        )
         self._sec_id = ring_cv.create_text(12, 12, text="", fill=pal.ink, font=FONT_MONO_STRONG)
         ring_cv.pack(side="left", padx=(0, 8))
         self._ring_cv = ring_cv
 
-        tk.Label(pill, text=summary, bg=pal.surface_sunken, fg=pal.ink, font=FONT_LABEL, wraplength=280, anchor="w").pack(
-            side="left"
-        )
+        tk.Label(
+            pill, text=summary, bg=pal.surface_sunken, fg=pal.ink, font=FONT_LABEL, wraplength=280, anchor="w"
+        ).pack(side="left")
         self._cd_lbl = tk.Label(pill, text="", bg=pal.surface_sunken, fg=pal.ink2, font=FONT_CALLOUT)
         self._cd_lbl.pack(side="left", padx=8)
 
         tk.Frame(pill, bg=pal.hairline_strong, width=1, height=18).pack(side="left", padx=(0, 6))
         cancel_btn = tk.Button(
-            pill, text="Cancel", command=lambda: self._respond(False), bg=pal.surface_hover, fg=pal.ink, relief="flat", padx=10, pady=3, font=FONT_LABEL, cursor="hand2"
+            pill,
+            text="Cancel",
+            command=lambda: self._respond(False),
+            bg=pal.surface_hover,
+            fg=pal.ink,
+            relief="flat",
+            padx=10,
+            pady=3,
+            font=FONT_LABEL,
+            cursor="hand2",
         )
         cancel_btn.pack(side="left", padx=(0, 4))
         now_btn = tk.Button(
-            pill, text="Now", command=lambda: self._respond(True), bg=pal.canopy, fg="#FFFFFF", relief="flat", padx=10, pady=3, font=FONT_LABEL, cursor="hand2"
+            pill,
+            text="Now",
+            command=lambda: self._respond(True),
+            bg=pal.canopy,
+            fg="#FFFFFF",
+            relief="flat",
+            padx=10,
+            pady=3,
+            font=FONT_LABEL,
+            cursor="hand2",
         )
         now_btn.pack(side="left")
 
@@ -486,13 +498,39 @@ class AnswerCardWindow:
         _draw_cloud_sprite(mark, CloudSpriteCache(), 9, 9, 16, CloudPose())
         mark.pack(side="left", padx=(0, 6))
         tk.Label(hdr, text="OpenSkiee", bg=pal.surface_sunken, fg=pal.ink2, font=FONT_CAPTION).pack(side="left")
-        tk.Button(hdr, text="✕", command=self.dismiss, bg=pal.surface_sunken, fg=pal.ink2, relief="flat", font=FONT_CALLOUT, cursor="hand2").pack(side="right")
-        copy_btn = tk.Button(hdr, text="Copy", bg=pal.surface_hover, fg=pal.ink2, relief="flat", padx=8, pady=2, font=FONT_CAPTION, cursor="hand2")
+        tk.Button(
+            hdr,
+            text="✕",
+            command=self.dismiss,
+            bg=pal.surface_sunken,
+            fg=pal.ink2,
+            relief="flat",
+            font=FONT_CALLOUT,
+            cursor="hand2",
+        ).pack(side="right")
+        copy_btn = tk.Button(
+            hdr,
+            text="Copy",
+            bg=pal.surface_hover,
+            fg=pal.ink2,
+            relief="flat",
+            padx=8,
+            pady=2,
+            font=FONT_CAPTION,
+            cursor="hand2",
+        )
         copy_btn.configure(command=lambda: self._copy(copy_btn))
         copy_btn.pack(side="right", padx=(0, 6))
 
         body = tk.Text(
-            card, bg=pal.surface_sunken, fg=pal.ink, font=FONT_BODY, wrap="word", bd=0, highlightthickness=0, width=44,
+            card,
+            bg=pal.surface_sunken,
+            fg=pal.ink,
+            font=FONT_BODY,
+            wrap="word",
+            bd=0,
+            highlightthickness=0,
+            width=44,
             height=min(14, max(3, cleaned.count("\n") + len(cleaned) // 46 + 1)),
         )
         body.tag_configure("heading", font=FONT_HEADLINE, foreground=pal.ink)
@@ -502,7 +540,11 @@ class AnswerCardWindow:
         blocks = parse_answer_blocks(cleaned)
         for idx, blk in enumerate(blocks or []):
             pfx = "\n" if idx > 0 else ""
-            body.insert("end", pfx + ("• " + blk.text if blk.kind == "bullet" else blk.text), blk.kind if blk.kind != "paragraph" else "para")
+            body.insert(
+                "end",
+                pfx + ("• " + blk.text if blk.kind == "bullet" else blk.text),
+                blk.kind if blk.kind != "paragraph" else "para",
+            )
         if not blocks:
             body.insert("1.0", cleaned, "para")
         body.configure(state="disabled")
@@ -642,8 +684,10 @@ class FloatingPillWindow:
 
         # VoiceBarState tick for alpha, width easing, etc.
         changed = self.bar.tick()
-        if changed or self.bar.step_animation(self._pulse) or self.bar.state in (
-            "listening", "thinking", "working", "confirming", "waiting", "paused"
+        if (
+            changed
+            or self.bar.step_animation(self._pulse)
+            or self.bar.state in ("listening", "thinking", "working", "confirming", "waiting", "paused")
         ):
             self._pulse = (self._pulse + 1) % 24
             self.redraw()
@@ -948,8 +992,10 @@ class FloatingPillWindow:
         close_cx = plate_left + 14.0
         close_cy = cy
         self._close_rect = (
-            int(round(close_cx - 14)), int(round(close_cy - 14)),
-            int(round(close_cx + 14)), int(round(close_cy + 14)),
+            int(round(close_cx - 14)),
+            int(round(close_cy - 14)),
+            int(round(close_cx + 14)),
+            int(round(close_cy + 14)),
         )
 
         btn_size = 22.0
@@ -959,15 +1005,19 @@ class FloatingPillWindow:
         hit_r = btn_size / 2.0 + 2.0
         if show_stop:
             self._stop_rect = (
-                int(round(ctrl_cx - hit_r)), int(round(cy - hit_r)),
-                int(round(ctrl_cx + hit_r)), int(round(cy + hit_r)),
+                int(round(ctrl_cx - hit_r)),
+                int(round(cy - hit_r)),
+                int(round(ctrl_cx + hit_r)),
+                int(round(cy + hit_r)),
             )
         else:
             self._stop_rect = (0, 0, 0, 0)
         if paused:
             self._resume_rect = (
-                int(round(ctrl_cx - hit_r)), int(round(cy - hit_r)),
-                int(round(ctrl_cx + hit_r)), int(round(cy + hit_r)),
+                int(round(ctrl_cx - hit_r)),
+                int(round(cy - hit_r)),
+                int(round(ctrl_cx + hit_r)),
+                int(round(cy + hit_r)),
             )
         else:
             self._resume_rect = (0, 0, 0, 0)
@@ -980,8 +1030,10 @@ class FloatingPillWindow:
             input_right = plate_right - 14.0
         input_right = max(input_left + 60.0, input_right)
         self._input_rect = (
-            int(round(input_left)), int(round(cy - 12)),
-            int(round(input_right)), int(round(cy + 12)),
+            int(round(input_left)),
+            int(round(cy - 12)),
+            int(round(input_right)),
+            int(round(cy + 12)),
         )
 
         # --- Compose the frame: keyed HUD + Apple-style glass chrome + controls ---
@@ -1022,24 +1074,37 @@ class FloatingPillWindow:
             ix1, iy1, ix2, iy2 = self._input_rect
             cv.create_polygon(
                 rounded_rect_points(ix1 - 4, iy1 - 3, ix2 + 4, iy2 + 3, 10),
-                fill="#1C1C21", outline="#3A3A42", width=1, smooth=True,
+                fill="#1C1C21",
+                outline="#3A3A42",
+                width=1,
+                smooth=True,
             )
 
         # Text on top of the composited glass (Tk shapes complex scripts well).
         if sub_text:
             cv.create_text(
-                chip_x + chip_w_i / 2.0, chip_y + chip_h_i / 2.0,
-                text=prefix, fill=accent, font=self._chip_font,
+                chip_x + chip_w_i / 2.0,
+                chip_y + chip_h_i / 2.0,
+                text=prefix,
+                fill=accent,
+                font=self._chip_font,
             )
             cv.create_text(
-                text_x, text_y,
-                text=sub_text, fill=text_fill, font=self._sub_font,
-                width=text_wrap, anchor="w", justify="left",
+                text_x,
+                text_y,
+                text=sub_text,
+                fill=text_fill,
+                font=self._sub_font,
+                width=text_wrap,
+                anchor="w",
+                justify="left",
             )
 
         sw_scr, sh_scr = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
         if self.bar.position is not None:
-            gx, gy = self.bar.remember_position(self.bar.position[0], self.bar.position[1], total_w, total_h, sw_scr, sh_scr)
+            gx, gy = self.bar.remember_position(
+                self.bar.position[0], self.bar.position[1], total_w, total_h, sw_scr, sh_scr
+            )
         else:
             gx, gy = max(12, (sw_scr - total_w) // 2), max(24, sh_scr - total_h - 28)
         self._win.geometry(f"{int(total_w)}x{int(total_h)}+{int(gx)}+{int(gy)}")
@@ -1200,9 +1265,13 @@ class FreefallDesktopApp(Studio):
             on_say=lambda t: self._post(lambda t=t: self._on_say(t)),
             on_draw_update=lambda: self._post(self.overlay_win.redraw),
             on_answer=lambda t: self._post(lambda t=t: self.answer_card.show(t)),
-            on_confirm=lambda cid, sm, cd, r: self._post(lambda cid=cid, sm=sm, cd=cd, r=r: self._on_confirm(sm, cd, r)),
+            on_confirm=lambda cid, sm, cd, r: self._post(
+                lambda cid=cid, sm=sm, cd=cd, r=r: self._on_confirm(sm, cd, r)
+            ),
             on_live_state=lambda d: self._post(lambda d=d: self._on_live_state(d)),
-            on_live_transcript=lambda role, text, final: self._post(lambda r=role, t=text, f=final: self._on_transcript(r, t, f)),
+            on_live_transcript=lambda role, text, final: self._post(
+                lambda r=role, t=text, f=final: self._on_transcript(r, t, f)
+            ),
             on_task=lambda d: self._post(lambda d=d: self._on_task(d)),
             on_error=lambda code, msg: self._post(lambda c=code, m=msg: self._on_error(c, m)),
             on_takeover=lambda kind: self._post(lambda k=kind: self._on_takeover(k)),
@@ -1245,8 +1314,16 @@ class FreefallDesktopApp(Studio):
 
         def _label(parent: tk.Misc, text: str, *, bg: str, fg: str, font: Any, **kw: Any) -> tk.Label:
             return tk.Label(
-                parent, text=text, bg=bg, fg=fg, font=font,
-                bd=0, padx=0, pady=0, highlightthickness=0, **kw,
+                parent,
+                text=text,
+                bg=bg,
+                fg=fg,
+                font=font,
+                bd=0,
+                padx=0,
+                pady=0,
+                highlightthickness=0,
+                **kw,
             )
 
         # ===== SETTINGS CATEGORY RAIL (macOS System Settings style) =====
@@ -1266,18 +1343,32 @@ class FreefallDesktopApp(Studio):
             self._render_settings()
 
         _label(
-            rail, text="CATEGORIES", bg=pal.surface_sunken, fg=pal.ink3,
-            font=("Segoe UI Semibold", 8), anchor="w",
+            rail,
+            text="CATEGORIES",
+            bg=pal.surface_sunken,
+            fg=pal.ink3,
+            font=("Segoe UI Semibold", 8),
+            anchor="w",
         ).pack(fill="x", padx=12, pady=(6, 8))
         for tname, icon_kind, c_top, c_bot in tab_defs:
             item = _SettingsRailItem(
-                rail, tname, icon_kind, c_top, c_bot,
-                lambda t=tname: pick_tab(t), pal, selected=(self._settings_tab == tname),
+                rail,
+                tname,
+                icon_kind,
+                c_top,
+                c_bot,
+                lambda t=tname: pick_tab(t),
+                pal,
+                selected=(self._settings_tab == tname),
             )
             self._settings_tab_buttons[tname] = item
         _label(
-            rail, text=f"OpenSkiee v{__version__}", bg=pal.surface_sunken, fg=pal.ink3,
-            font=("Segoe UI", 8), anchor="w",
+            rail,
+            text=f"OpenSkiee v{__version__}",
+            bg=pal.surface_sunken,
+            fg=pal.ink3,
+            font=("Segoe UI", 8),
+            anchor="w",
         ).pack(fill="x", padx=12, pady=(18, 0))
 
         # ===== RIGHT PANE =====
@@ -1297,17 +1388,32 @@ class FreefallDesktopApp(Studio):
         hleft = tk.Frame(head, bg=pal.surface_sunken)
         hleft.pack(side="left", fill="x", expand=True)
         _label(
-            hleft, text=tab, bg=pal.surface_sunken, fg=pal.ink,
-            font=("Segoe UI", 17, "bold"), anchor="w",
+            hleft,
+            text=tab,
+            bg=pal.surface_sunken,
+            fg=pal.ink,
+            font=("Segoe UI", 17, "bold"),
+            anchor="w",
         ).pack(fill="x")
         _label(
-            hleft, text=tab_subtitles.get(tab, ""), bg=pal.surface_sunken,
-            fg=pal.glass_muted, font=("Segoe UI", 9), anchor="w",
+            hleft,
+            text=tab_subtitles.get(tab, ""),
+            bg=pal.surface_sunken,
+            fg=pal.glass_muted,
+            font=("Segoe UI", 9),
+            anchor="w",
         ).pack(fill="x", pady=(1, 0))
         if tab != "About":
             _PillButton(
-                head, "Save Changes", lambda: save_all(), pal=pal, accent=True,
-                font=("Segoe UI Semibold", 10), height=34, padx=18, radius=10,
+                head,
+                "Save Changes",
+                lambda: save_all(),
+                pal=pal,
+                accent=True,
+                font=("Segoe UI Semibold", 10),
+                height=34,
+                padx=18,
+                radius=10,
             ).pack(side="right", anchor="n", pady=(3, 0))
 
         card_bg = pal.glass_card
@@ -1315,10 +1421,19 @@ class FreefallDesktopApp(Studio):
         def secondary_btn(parent: tk.Misc, text: str, command: Callable[[], None], **kw: Any) -> _PillButton:
             fill = blend_hex(card_bg, pal.ink, 0.065)
             return _PillButton(
-                parent, text, command, pal=pal, bg=fill,
-                hover=blend_hex(card_bg, pal.ink, 0.13), fg=pal.ink,
-                border=pal.glass_rim_top, font=("Segoe UI", 9),
-                height=30, padx=14, radius=9, **kw,
+                parent,
+                text,
+                command,
+                pal=pal,
+                bg=fill,
+                hover=blend_hex(card_bg, pal.ink, 0.13),
+                fg=pal.ink,
+                border=pal.glass_rim_top,
+                font=("Segoe UI", 9),
+                height=30,
+                padx=14,
+                radius=9,
+                **kw,
             )
 
         def section(title: str, footer: str = "") -> tk.Frame:
@@ -1326,15 +1441,25 @@ class FreefallDesktopApp(Studio):
             wrap.pack(fill="x", pady=(0, 10))
             if title:
                 _label(
-                    wrap, text=title, bg=pal.surface_sunken, fg=pal.ink2,
-                    font=("Segoe UI Semibold", 9), anchor="w",
+                    wrap,
+                    text=title,
+                    bg=pal.surface_sunken,
+                    fg=pal.ink2,
+                    font=("Segoe UI Semibold", 9),
+                    anchor="w",
                 ).pack(fill="x", padx=4, pady=(0, 4))
             card = GlassCard(wrap, pal, padx=16, pady=4, radius=15)
             card.pack(fill="x")
             if footer:
                 _label(
-                    wrap, text=footer, bg=pal.surface_sunken, fg=pal.glass_muted,
-                    font=("Segoe UI", 8), anchor="w", justify="left", wraplength=500,
+                    wrap,
+                    text=footer,
+                    bg=pal.surface_sunken,
+                    fg=pal.glass_muted,
+                    font=("Segoe UI", 8),
+                    anchor="w",
+                    justify="left",
+                    wraplength=500,
                 ).pack(fill="x", padx=6, pady=(4, 0))
             return card.inner
 
@@ -1355,12 +1480,22 @@ class FreefallDesktopApp(Studio):
             left = tk.Frame(r, bg=card_bg)
             left.pack(side="left", fill="x", expand=True, padx=(2, 12), pady=(6, 6))
             _label(
-                left, text=title, bg=card_bg, fg=pal.ink,
-                font=("Segoe UI Semibold", 10), anchor="w",
+                left,
+                text=title,
+                bg=card_bg,
+                fg=pal.ink,
+                font=("Segoe UI Semibold", 10),
+                anchor="w",
             ).pack(fill="x")
             desc = _label(
-                left, text=description, bg=card_bg, fg=desc_fg or pal.glass_muted,
-                font=("Segoe UI", 9), anchor="w", justify="left", wraplength=280,
+                left,
+                text=description,
+                bg=card_bg,
+                fg=desc_fg or pal.glass_muted,
+                font=("Segoe UI", 9),
+                anchor="w",
+                justify="left",
+                wraplength=280,
             )
             if description:
                 desc.pack(fill="x", pady=(2, 0))
@@ -1395,14 +1530,19 @@ class FreefallDesktopApp(Studio):
             # ---- Hold to Talk ----
             inner = section("Hold to Talk")
             _r, _l, right, _d = row(
-                inner, "Global hotkey",
+                inner,
+                "Global hotkey",
                 "Hold the shortcut anywhere to summon the floating pill and speak.",
                 last=True,
             )
             _choice_bar(
-                right, hotkey_var,
+                right,
+                hotkey_var,
                 ("Ctrl+Alt+Space", "Ctrl+Shift+F8", "Ctrl+Alt+V"),
-                pal, font=FONT_CALLOUT, height=30, padx=13,
+                pal,
+                font=FONT_CALLOUT,
+                height=30,
+                padx=13,
             ).pack()
 
             # ---- Startup & Motion ----
@@ -1412,27 +1552,42 @@ class FreefallDesktopApp(Studio):
             _r, _l, right, _d = row(inner, "Show system tray icon", "Quick access to open, listen, stop or quit")
             _Toggle(right, tray_var, pal=pal, blue_accent=True).pack()
             _r, _l, right, _d = row(
-                inner, "Reduce motion", "Disable floating pill and cloud animations", last=True,
+                inner,
+                "Reduce motion",
+                "Disable floating pill and cloud animations",
+                last=True,
             )
             _Toggle(right, reduce_var, pal=pal, blue_accent=True).pack()
 
             # ---- Appearance ----
             inner = section("Appearance")
             _r, _l, right, _d = row(
-                inner, "Color scheme", "Choose Dark, Light, or match Windows.", last=True,
+                inner,
+                "Color scheme",
+                "Choose Dark, Light, or match Windows.",
+                last=True,
             )
             _choice_bar(
-                right, theme_var, (("dark", "Dark"), ("light", "Light"), ("system", "System")),
-                pal, font=FONT_CALLOUT, height=30, padx=13,
+                right,
+                theme_var,
+                (("dark", "Dark"), ("light", "Light"), ("system", "System")),
+                pal,
+                font=FONT_CALLOUT,
+                height=30,
+                padx=13,
             ).pack()
 
             # ---- Actions ----
             inner = section("Actions")
             _r, _l, right, _d = row(
-                inner, "Workspace actions", "Reset pill position or replay onboarding.", last=True,
+                inner,
+                "Workspace actions",
+                "Reset pill position or replay onboarding.",
+                last=True,
             )
             secondary_btn(
-                right, "Reset Pill Position",
+                right,
+                "Reset Pill Position",
                 lambda: (self.pill.reset_position(), self._save_pill_pos((0, 0))),
             ).pack(side="left", padx=(0, 8))
             secondary_btn(right, "Run Onboarding", lambda: self._render_onboarding(0)).pack(side="left")
@@ -1441,18 +1596,24 @@ class FreefallDesktopApp(Studio):
             # ---- Recognition ----
             inner = section("Recognition")
             _r, _l, right, _d = row(
-                inner, "Language", "Use auto, hi (Hindi) or en (English).",
+                inner,
+                "Language",
+                "Use auto, hi (Hindi) or en (English).",
             )
             _glass_input(right, pal, lang_var, width=168, placeholder="auto").pack()
             _r, _l, right, _d = row(
-                inner, "Speak replies aloud", "Read assistant replies with Windows speech", last=True,
+                inner,
+                "Speak replies aloud",
+                "Read assistant replies with Windows speech",
+                last=True,
             )
             _Toggle(right, speak_var, pal=pal, blue_accent=True).pack()
 
             # ---- Microphone ----
             note_txt = self._mic_test_note or "Check that Windows can open your microphone."
             note_col = (
-                pal.landed if "ready" in note_txt.lower()
+                pal.landed
+                if "ready" in note_txt.lower()
                 else (pal.cutaway if "no microphone" in note_txt.lower() else pal.glass_muted)
             )
             inner = section(
@@ -1460,7 +1621,11 @@ class FreefallDesktopApp(Studio):
                 footer="OpenSkiee uses your default Windows input device. If no microphone is found, check Windows Settings › Privacy & security › Microphone.",
             )
             _r, _l, right, note = row(
-                inner, "Test your microphone", note_txt, last=True, desc_fg=note_col,
+                inner,
+                "Test your microphone",
+                note_txt,
+                last=True,
+                desc_fg=note_col,
             )
 
             def test_mic() -> None:
@@ -1489,11 +1654,13 @@ class FreefallDesktopApp(Studio):
                 "Routing",
                 footer="Applied after Save Changes; OpenSkiee reconnects to the brain automatically.",
             )
-            for i, (field_label, var, desc) in enumerate((
-                ("Provider", prov_var, "Model gateway used for replies."),
-                ("Speech-to-text", stt_var, "Engine that transcribes your voice."),
-                ("Task decider", dec_var, "Planner that chooses what to do next."),
-            )):
+            for i, (field_label, var, desc) in enumerate(
+                (
+                    ("Provider", prov_var, "Model gateway used for replies."),
+                    ("Speech-to-text", stt_var, "Engine that transcribes your voice."),
+                    ("Task decider", dec_var, "Planner that chooses what to do next."),
+                )
+            ):
                 _r, _l, right, _d = row(inner, field_label, desc, last=(i == 2))
                 _glass_input(right, pal, var, width=214, font=FONT_CALLOUT, placeholder="auto").pack()
 
@@ -1503,12 +1670,18 @@ class FreefallDesktopApp(Studio):
             khead = tk.Frame(keys_wrap, bg=pal.surface_sunken)
             khead.pack(fill="x", padx=4, pady=(0, 4))
             _label(
-                khead, text="API Keys", bg=pal.surface_sunken, fg=pal.ink2,
+                khead,
+                text="API Keys",
+                bg=pal.surface_sunken,
+                fg=pal.ink2,
                 font=("Segoe UI Semibold", 9),
             ).pack(side="left")
             _label(
-                khead, text="DPAPI encrypted  ·  never displayed", bg=pal.surface_sunken,
-                fg=pal.glass_muted, font=("Segoe UI", 8),
+                khead,
+                text="DPAPI encrypted  ·  never displayed",
+                bg=pal.surface_sunken,
+                fg=pal.glass_muted,
+                font=("Segoe UI", 8),
             ).pack(side="right")
             keys_card = GlassCard(keys_wrap, pal, padx=16, pady=4, radius=15)
             keys_card.pack(fill="x")
@@ -1520,19 +1693,33 @@ class FreefallDesktopApp(Studio):
                 else:
                     short, usage = label.strip(), "Stored locally and encrypted on this PC."
                 _r, _l, right, _d = row(
-                    keys_inner, short, usage, last=(idx == len(KEY_FIELDS) - 1),
+                    keys_inner,
+                    short,
+                    usage,
+                    last=(idx == len(KEY_FIELDS) - 1),
                 )
                 saved = bool(self.keys.get(env_name))
                 _PillButton(
-                    right, "Saved" if saved else "Not set", None, pal=pal,
+                    right,
+                    "Saved" if saved else "Not set",
+                    None,
+                    pal=pal,
                     bg=pal.landed_soft if saved else blend_hex(card_bg, pal.ink, 0.06),
                     border=blend_hex(pal.landed_soft, pal.landed, 0.25) if saved else pal.glass_rim_top,
                     fg=pal.landed if saved else pal.glass_muted,
-                    font=FONT_CAPTION, height=24, padx=9, radius=7,
+                    font=FONT_CAPTION,
+                    height=24,
+                    padx=9,
+                    radius=7,
                 ).pack(side="left", padx=(0, 8))
                 _glass_input(
-                    right, pal, new_key_vars[env_name], width=170, font=FONT_MONO,
-                    show="•", placeholder="Add key…",
+                    right,
+                    pal,
+                    new_key_vars[env_name],
+                    width=170,
+                    font=FONT_MONO,
+                    show="•",
+                    placeholder="Add key…",
                 ).pack(side="left")
 
         elif tab == "Safety":
@@ -1541,14 +1728,23 @@ class FreefallDesktopApp(Studio):
             inner = section("Execution Mode")
             _r, _l, right, _d = row(inner, "Mode", "How OpenSkiee acts inside your apps.")
             _choice_bar(
-                right, mode_var,
+                right,
+                mode_var,
                 [("dry-run", "Dry-run"), ("drive", "Drive"), ("guide", "Guide")],
-                pal, font=FONT_CALLOUT, height=30, padx=13,
+                pal,
+                font=FONT_CALLOUT,
+                height=30,
+                padx=13,
             ).pack()
             mode_note = _label(
-                inner, text=mode_desc.get(mode_var.get(), ""), bg=card_bg,
-                fg=pal.glass_muted, font=("Segoe UI", 9), anchor="w",
-                justify="left", wraplength=470,
+                inner,
+                text=mode_desc.get(mode_var.get(), ""),
+                bg=card_bg,
+                fg=pal.glass_muted,
+                font=("Segoe UI", 9),
+                anchor="w",
+                justify="left",
+                wraplength=470,
             )
             mode_note.pack(fill="x", padx=2, pady=(0, 10))
 
@@ -1574,19 +1770,26 @@ class FreefallDesktopApp(Studio):
             # ---- Confirmation ----
             inner = section("Confirmation")
             _r, _l, right, _d = row(
-                inner, "Confirm risky actions",
+                inner,
+                "Confirm risky actions",
                 "Ask before sending, deleting, purchasing or entering passwords.",
             )
             _Toggle(right, conf_var, pal=pal, blue_accent=True).pack()
             _r, _l, right, _d = row(
-                inner, "Emergency Stop", "Press Esc twice anytime to halt and release held keys.",
+                inner,
+                "Emergency Stop",
+                "Press Esc twice anytime to halt and release held keys.",
                 last=True,
             )
             keys = tk.Frame(right, bg=card_bg)
             keys.pack()
             _keycap(keys, "Esc", pal).pack(side="left")
             _label(
-                keys, text="×2", bg=card_bg, fg=pal.glass_muted, font=("Segoe UI", 9),
+                keys,
+                text="×2",
+                bg=card_bg,
+                fg=pal.glass_muted,
+                font=("Segoe UI", 9),
             ).pack(side="left", padx=(4, 0))
 
         elif tab == "About":
@@ -1596,23 +1799,40 @@ class FreefallDesktopApp(Studio):
             mark = self._load_brand_mark(inner, 68, bg=card_bg)
             mark.pack(anchor="center", pady=(0, 10))
             _label(
-                inner, text="OpenSkiee", bg=card_bg, fg=pal.ink,
+                inner,
+                text="OpenSkiee",
+                bg=card_bg,
+                fg=pal.ink,
                 font=("Segoe UI", 24, "bold"),
             ).pack(anchor="center")
             _PillButton(
-                inner, f"Version {__version__}", None, pal=pal,
-                bg=blend_hex(card_bg, pal.ink, 0.07), border=pal.glass_rim_top,
-                fg=pal.ink2, font=FONT_CAPTION, height=24, padx=11, radius=12,
+                inner,
+                f"Version {__version__}",
+                None,
+                pal=pal,
+                bg=blend_hex(card_bg, pal.ink, 0.07),
+                border=pal.glass_rim_top,
+                fg=pal.ink2,
+                font=FONT_CAPTION,
+                height=24,
+                padx=11,
+                radius=12,
             ).pack(anchor="center", pady=(8, 14))
             _label(
-                inner, text="Windows-first, Hindi-first voice desktop agent.",
-                bg=card_bg, fg=pal.ink, font=("Segoe UI", 11, "bold"),
+                inner,
+                text="Windows-first, Hindi-first voice desktop agent.",
+                bg=card_bg,
+                fg=pal.ink,
+                font=("Segoe UI", 11, "bold"),
             ).pack(anchor="center")
             _label(
                 inner,
                 text="Speak naturally in Hindi or English. OpenSkiee listens, plans and acts — or shows you exactly what it would do before anything happens.",
-                bg=card_bg, fg=pal.glass_muted, font=("Segoe UI", 9),
-                justify="center", wraplength=430,
+                bg=card_bg,
+                fg=pal.glass_muted,
+                font=("Segoe UI", 9),
+                justify="center",
+                wraplength=430,
             ).pack(anchor="center", pady=(5, 0))
             tk.Frame(inner, bg=pal.glass_divider, height=1).pack(fill="x", pady=(20, 8))
             for label, value in (
@@ -1623,10 +1843,18 @@ class FreefallDesktopApp(Studio):
                 meta = tk.Frame(inner, bg=card_bg)
                 meta.pack(fill="x", pady=5)
                 _label(
-                    meta, text=label, bg=card_bg, fg=pal.glass_muted, font=("Segoe UI", 9),
+                    meta,
+                    text=label,
+                    bg=card_bg,
+                    fg=pal.glass_muted,
+                    font=("Segoe UI", 9),
                 ).pack(side="left")
                 _label(
-                    meta, text=value, bg=card_bg, fg=pal.ink, font=("Segoe UI Semibold", 9),
+                    meta,
+                    text=value,
+                    bg=card_bg,
+                    fg=pal.ink,
+                    font=("Segoe UI Semibold", 9),
                 ).pack(side="right")
 
         # ===== SAVE =====
@@ -1717,8 +1945,12 @@ class FreefallDesktopApp(Studio):
             r = 3.6 if i == idx else 2.7
             dots.create_oval(cx - r, 7 - r, cx + r, 7 + r, fill=fill, outline="")
         tk.Label(
-            root, text=titles[idx], bg=pal.surface_sunken, fg=pal.ink,
-            font=("Segoe UI Semibold", 20), anchor="w",
+            root,
+            text=titles[idx],
+            bg=pal.surface_sunken,
+            fg=pal.ink,
+            font=("Segoe UI Semibold", 20),
+            anchor="w",
         ).pack(fill="x", pady=(0, 14))
 
         glass = GlassCard(root, pal, padx=26, pady=22, radius=17)
@@ -1735,12 +1967,19 @@ class FreefallDesktopApp(Studio):
             tk.Label(
                 card,
                 text="OpenSkiee runs silently in the background with a minimal floating pill.\nIt starts in Dry-run mode by default — nothing is clicked without your permission.",
-                bg=card_bg, fg=pal.ink2, font=FONT_BODY, justify="center",
+                bg=card_bg,
+                fg=pal.ink2,
+                font=FONT_BODY,
+                justify="center",
             ).pack(anchor="center")
         elif idx == 1:
             st = tk.Label(
-                card, text="Test that Windows can open your microphone.",
-                bg=card_bg, fg=pal.ink2, font=FONT_BODY, anchor="w",
+                card,
+                text="Test that Windows can open your microphone.",
+                bg=card_bg,
+                fg=pal.ink2,
+                font=FONT_BODY,
+                anchor="w",
             )
             st.pack(fill="x", pady=(0, 14))
 
@@ -1752,10 +1991,18 @@ class FreefallDesktopApp(Studio):
                 )
 
             _PillButton(
-                card, "Test Microphone", test_step_mic, pal=pal,
-                bg=blend_hex(card_bg, pal.ink, 0.07), hover=blend_hex(card_bg, pal.ink, 0.13),
-                border=pal.glass_rim_top, fg=pal.ink,
-                font=("Segoe UI Semibold", 9), height=34, padx=15, radius=9,
+                card,
+                "Test Microphone",
+                test_step_mic,
+                pal=pal,
+                bg=blend_hex(card_bg, pal.ink, 0.07),
+                hover=blend_hex(card_bg, pal.ink, 0.13),
+                border=pal.glass_rim_top,
+                fg=pal.ink,
+                font=("Segoe UI Semibold", 9),
+                height=34,
+                padx=15,
+                radius=9,
             ).pack(anchor="w")
         elif idx == 2:
             row = tk.Frame(card, bg=card_bg)
@@ -1764,44 +2011,75 @@ class FreefallDesktopApp(Studio):
             for part in str(self.app_state.hotkey).split("+"):
                 _keycap(row, part.strip(), pal).pack(side="left", padx=(0, 5))
             tk.Label(
-                row, text="anywhere to summon the pill and speak.",
-                bg=card_bg, fg=pal.ink, font=FONT_BODY,
+                row,
+                text="anywhere to summon the pill and speak.",
+                bg=card_bg,
+                fg=pal.ink,
+                font=FONT_BODY,
             ).pack(side="left", padx=(6, 0))
             tk.Label(
-                card, text="Press Esc twice anytime for Emergency Stop.",
-                bg=card_bg, fg=pal.ink2, font=FONT_BODY, anchor="w",
+                card,
+                text="Press Esc twice anytime for Emergency Stop.",
+                bg=card_bg,
+                fg=pal.ink2,
+                font=FONT_BODY,
+                anchor="w",
             ).pack(fill="x")
         elif idx == 3:
             tk.Label(
                 card,
                 text="Optional: paste an OpenAI or OpenRouter key (stored via Windows DPAPI, never shown again).",
-                bg=card_bg, fg=pal.ink2, font=FONT_BODY, anchor="w", justify="left",
+                bg=card_bg,
+                fg=pal.ink2,
+                font=FONT_BODY,
+                anchor="w",
+                justify="left",
             ).pack(fill="x", pady=(0, 10))
             _glass_input(
-                card, pal, key_var, width=340, font=FONT_MONO, show="•",
+                card,
+                pal,
+                key_var,
+                width=340,
+                font=FONT_MONO,
+                show="•",
                 placeholder="Paste key…",
             ).pack(anchor="w")
         elif idx == 4:
             demo = tk.Label(
-                card, text="Click below to preview the floating pill in Dry-run mode:",
-                bg=card_bg, fg=pal.ink2, font=FONT_BODY, anchor="w",
+                card,
+                text="Click below to preview the floating pill in Dry-run mode:",
+                bg=card_bg,
+                fg=pal.ink2,
+                font=FONT_BODY,
+                anchor="w",
             )
             demo.pack(fill="x", pady=(0, 14))
             _PillButton(
-                card, "Run Pill Demo",
+                card,
+                "Run Pill Demo",
                 lambda: (
                     self.pill.pulse_demo("scroll down (dry-run)"),
                     demo.configure(text="✓ Pill demo triggered at bottom-center.", fg=pal.landed),
                 ),
-                pal=pal, bg=blend_hex(card_bg, pal.ink, 0.07),
-                hover=blend_hex(card_bg, pal.ink, 0.13), border=pal.glass_rim_top, fg=pal.ink,
-                font=("Segoe UI Semibold", 9), height=34, padx=15, radius=9,
+                pal=pal,
+                bg=blend_hex(card_bg, pal.ink, 0.07),
+                hover=blend_hex(card_bg, pal.ink, 0.13),
+                border=pal.glass_rim_top,
+                fg=pal.ink,
+                font=("Segoe UI Semibold", 9),
+                height=34,
+                padx=15,
+                radius=9,
             ).pack(anchor="w")
         else:
             tk.Label(
                 card,
                 text="Setup complete. Closing this window keeps OpenSkiee running quietly in the background.",
-                bg=card_bg, fg=pal.ink2, font=FONT_BODY, anchor="w", justify="left",
+                bg=card_bg,
+                fg=pal.ink2,
+                font=FONT_BODY,
+                anchor="w",
+                justify="left",
             ).pack(fill="x")
 
         nav = tk.Frame(root, bg=pal.surface_sunken)
@@ -1810,30 +2088,53 @@ class FreefallDesktopApp(Studio):
         def finish() -> None:
             if key_var.get().strip():
                 v = key_var.get().strip()
-                self.keys = self.keystore.set_key("OPENROUTER_API_KEY" if v.startswith("sk-or-") else "OPENAI_API_KEY", v)
+                self.keys = self.keystore.set_key(
+                    "OPENROUTER_API_KEY" if v.startswith("sk-or-") else "OPENAI_API_KEY", v
+                )
                 self.client.reconnect(self.cfg, self.keys)
             self.app_state.onboarded = True
             save_app_state(self.app_state)
             self._switch_page("home")
 
         _PillButton(
-            nav, "Skip", finish, pal=pal,
-            bg=pal.surface_sunken, hover=blend_hex(pal.surface_sunken, pal.ink, 0.06),
-            border=pal.surface_sunken, fg=pal.glass_muted,
-            font=FONT_CALLOUT, height=36, padx=12, radius=9,
+            nav,
+            "Skip",
+            finish,
+            pal=pal,
+            bg=pal.surface_sunken,
+            hover=blend_hex(pal.surface_sunken, pal.ink, 0.06),
+            border=pal.surface_sunken,
+            fg=pal.glass_muted,
+            font=FONT_CALLOUT,
+            height=36,
+            padx=12,
+            radius=9,
         ).pack(side="left")
         if idx > 0:
             _PillButton(
-                nav, "Back", lambda: self._render_onboarding(idx - 1), pal=pal,
+                nav,
+                "Back",
+                lambda: self._render_onboarding(idx - 1),
+                pal=pal,
                 bg=blend_hex(pal.surface_sunken, pal.ink, 0.07),
                 hover=blend_hex(pal.surface_sunken, pal.ink, 0.13),
-                border=pal.hairline, fg=pal.ink,
-                font=("Segoe UI Semibold", 9), height=36, padx=16, radius=10,
+                border=pal.hairline,
+                fg=pal.ink,
+                font=("Segoe UI Semibold", 9),
+                height=36,
+                padx=16,
+                radius=10,
             ).pack(side="right", padx=(8, 0))
         _PillButton(
-            nav, "Finish" if idx == 5 else "Continue →",
+            nav,
+            "Finish" if idx == 5 else "Continue →",
             finish if idx == 5 else (lambda: self._render_onboarding(idx + 1)),
-            pal=pal, accent=True, font=("Segoe UI Semibold", 9), height=36, padx=20, radius=10,
+            pal=pal,
+            accent=True,
+            font=("Segoe UI Semibold", 9),
+            height=36,
+            padx=20,
+            radius=10,
         ).pack(side="right")
 
     def _show_app(self) -> None:
@@ -2078,7 +2379,9 @@ class FreefallDesktopApp(Studio):
                 _draw_cloud_sprite(self._onboard_cv, self._sprites, 80, 60, 90, opose)
 
         self.pill.tick()
-        self.root.after(28 if self._ptt_active or self.pill.bar.visible or self.overlay_win._glide.active else 55, self._pump)
+        self.root.after(
+            28 if self._ptt_active or self.pill.bar.visible or self.overlay_win._glide.active else 55, self._pump
+        )
 
     def run(self) -> int:
         try:
@@ -2098,9 +2401,15 @@ class FreefallDesktopApp(Studio):
         self._quit_flag = True
         # A failed audio or Tk cleanup must not strand the brain or tray.
         for cleanup in (
-            self.mic.stop, self.speaker.stop, self.confirm_pill.dismiss,
-            self.answer_card.dismiss, self.pill.destroy, self._tray.stop,
-            self.client.stop, self.root.quit, self.root.destroy,
+            self.mic.stop,
+            self.speaker.stop,
+            self.confirm_pill.dismiss,
+            self.answer_card.dismiss,
+            self.pill.destroy,
+            self._tray.stop,
+            self.client.stop,
+            self.root.quit,
+            self.root.destroy,
         ):
             try:
                 cleanup()
@@ -2118,7 +2427,9 @@ def main(brain_url: str | None = None, auto_serve: bool = True, minimized: bool 
         if time.monotonic() >= deadline:
             from tkinter import messagebox
 
-            messagebox.showerror("OpenSkiee", "Could not reach the running app. Try Quit OpenSkiee from the tray, then reopen.")
+            messagebox.showerror(
+                "OpenSkiee", "Could not reach the running app. Try Quit OpenSkiee from the tray, then reopen."
+            )
             return 1
         time.sleep(0.1)  # The first process may still be creating its tray window.
     try:

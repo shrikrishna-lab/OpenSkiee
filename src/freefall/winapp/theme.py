@@ -493,18 +493,30 @@ def rounded_rect_points(x1: float, y1: float, x2: float, y2: float, r: float) ->
     """Return smoothed polygon points for ``Canvas.create_polygon(..., smooth=True)``."""
     r = max(0.0, min(r, (x2 - x1) / 2.0, (y2 - y1) / 2.0))
     return [
-        x1 + r, y1,
-        x2 - r, y1,
-        x2, y1,
-        x2, y1 + r,
-        x2, y2 - r,
-        x2, y2,
-        x2 - r, y2,
-        x1 + r, y2,
-        x1, y2,
-        x1, y2 - r,
-        x1, y1 + r,
-        x1, y1,
+        x1 + r,
+        y1,
+        x2 - r,
+        y1,
+        x2,
+        y1,
+        x2,
+        y1 + r,
+        x2,
+        y2 - r,
+        x2,
+        y2,
+        x2 - r,
+        y2,
+        x1 + r,
+        y2,
+        x1,
+        y2,
+        x1,
+        y2 - r,
+        x1,
+        y1 + r,
+        x1,
+        y1,
     ]
 
 
@@ -711,9 +723,10 @@ class VoiceBarState:
         self.done_at = self.now()
         self.state = "done"
 
-    def remember_position(self, x: int, y: int, bar_w: int, bar_h: int, screen_w: int, screen_h: int) -> tuple[int, int]:
+    def remember_position(
+        self, x: int, y: int, bar_w: int, bar_h: int, screen_w: int, screen_h: int
+    ) -> tuple[int, int]:
         cx = max(8, min(x, max(8, screen_w - bar_w - 8)))
         cy = max(8, min(y, max(8, screen_h - bar_h - 8)))
         self.position = (cx, cy)
         return self.position
-

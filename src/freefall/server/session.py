@@ -1091,6 +1091,14 @@ class Session:
             await self.stop(False)
 
     async def call(self, op, **args):
+        if op == "run_task":
+            dec = args.get("decider")
+            if (
+                dec
+                and split_spec(dec)[0] in ("fake", "local")
+                and split_spec(self.cfg.decider)[0] not in ("fake", "local")
+            ):
+                raise ValueError("cannot weaken the safety decider over MCP")
         if self.local and op == "run_task":
             self.validate_mode(args.get("mode") or self.mode)
         if self.local and op in ("observe", "run_task", "act", "decide") and not self.capture:
@@ -1137,13 +1145,6 @@ class Session:
                 return dict(stopped=True)
             case "run_task":
                 args.pop("user", None)
-                dec = args.get("decider")
-                if (
-                    dec
-                    and split_spec(dec)[0] in ("fake", "local")
-                    and split_spec(self.cfg.decider)[0] not in ("fake", "local")
-                ):
-                    raise ValueError("cannot weaken the safety decider over MCP")
                 return await self.start(**args, user=False)  # an MCP client, not the user
             case "act":
                 self.idle()

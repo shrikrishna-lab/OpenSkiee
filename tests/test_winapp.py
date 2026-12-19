@@ -284,7 +284,6 @@ def test_winmm_64bit_argtypes_and_empty_audio_guard(monkeypatch):
         assert not any("unexpected keyword" in m for m in logs)
 
 
-
 def test_winmm_capture_picks_the_louder_channel_and_downmixes_to_24k_mono():
     import array
 
@@ -350,7 +349,10 @@ def test_drive_pointer_commands_get_the_frame_mapping(monkeypatch):
 
 def test_a_failed_command_stops_the_rest_of_the_batch(monkeypatch):
     client, seen, sent = _drive_client(monkeypatch, ["pointer command without a frame mapping"])
-    cmds = [{"cmd_id": "1", "line": "click 10 10", "mode": "drive"}, {"cmd_id": "2", "line": 'type "x"', "mode": "drive"}]
+    cmds = [
+        {"cmd_id": "1", "line": "click 10 10", "mode": "drive"},
+        {"cmd_id": "2", "line": 'type "x"', "mode": "drive"},
+    ]
     asyncio.run(client._run_commands(cmds))
     assert [v for v, _ in seen] == ["click"]  # the typing never ran
     results = sent[-1][1]["results"]
@@ -650,7 +652,9 @@ def test_onboarding_state_and_wxs_installer_config(tmp_path):
     p = tmp_path / "winapp-state.json"
     s0 = load_app_state(p)
     assert s0.onboarded is False and s0.theme_mode == "dark" and s0.show_tray_icon is True
-    save_app_state(WinAppState(onboarded=True, theme_mode="light", show_tray_icon=False, window_geometry="1100x720+10+10"), p)
+    save_app_state(
+        WinAppState(onboarded=True, theme_mode="light", show_tray_icon=False, window_geometry="1100x720+10+10"), p
+    )
     s1 = load_app_state(p)
     assert s1.onboarded is True and s1.theme_mode == "light" and s1.show_tray_icon is False
     assert s1.window_geometry == "1100x720+10+10"

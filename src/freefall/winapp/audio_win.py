@@ -182,6 +182,7 @@ class MicRecorder:
         except Exception:
             return False
         try:
+
             def callback(indata, _frames, _time_info, _status):
                 self._push(bytes(indata))
 

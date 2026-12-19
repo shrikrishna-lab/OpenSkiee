@@ -185,11 +185,7 @@ def _hermite(start: float, speed: float, end: float, t: float) -> float:
     t = _clamp(t, 0.0, 1.0)
     t2 = t * t
     t3 = t2 * t
-    return (
-        (2.0 * t3 - 3.0 * t2 + 1.0) * start
-        + (t3 - 2.0 * t2 + t) * WIPE * speed
-        + (3.0 * t2 - 2.0 * t3) * end
-    )
+    return (2.0 * t3 - 3.0 * t2 + 1.0) * start + (t3 - 2.0 * t2 + t) * WIPE * speed + (3.0 * t2 - 2.0 * t3) * end
 
 
 def _pass_position(p: float) -> float:
@@ -294,8 +290,17 @@ class _Voice:
 
 class _Trace:
     __slots__ = (
-        "envelope", "amplitude", "amplitude_velocity", "glow_fast", "glow_spring",
-        "glow_spring_velocity", "glow_slow", "glow", "phases", "history", "head",
+        "envelope",
+        "amplitude",
+        "amplitude_velocity",
+        "glow_fast",
+        "glow_spring",
+        "glow_spring_velocity",
+        "glow_slow",
+        "glow",
+        "phases",
+        "history",
+        "head",
     )
 
     def __init__(self, phases: Iterable[float]) -> None:
@@ -325,8 +330,7 @@ class _Trace:
         self.glow_fast = follow(self.glow_fast, voice.level, 0.045, 0.13)
         gw, gz = TAU * 3.6, 0.5
         self.glow_spring_velocity += (
-            -gw * gw * (self.glow_spring - self.glow_fast)
-            - 2.0 * gz * gw * self.glow_spring_velocity
+            -gw * gw * (self.glow_spring - self.glow_fast) - 2.0 * gz * gw * self.glow_spring_velocity
         ) * h
         self.glow_spring += self.glow_spring_velocity * h
         self.glow_slow = follow(self.glow_slow, voice.level, 0.15, 0.7)
@@ -357,8 +361,16 @@ class _Working:
 
     __slots__ = ("kind", "offset", "spacing", "time", "period", "speed")
 
-    def __init__(self, kind: str, *, offset: float = 0.0, spacing: float = 0.0,
-                 time: float = 0.0, period: float = 0.0, speed: float = 0.0) -> None:
+    def __init__(
+        self,
+        kind: str,
+        *,
+        offset: float = 0.0,
+        spacing: float = 0.0,
+        time: float = 0.0,
+        period: float = 0.0,
+        speed: float = 0.0,
+    ) -> None:
         self.kind = kind
         self.offset = offset
         self.spacing = spacing
@@ -376,9 +388,7 @@ class _Working:
         age = self.time % self.period
         while age * self.speed < half_width + 12.0 and age <= self.time + 1e-4:
             radius = age * self.speed
-            fade = _smoothstep(0.0, RING_BIRTH, age) * (
-                1.0 - 0.6 * _smoothstep(0.3 * half_width, half_width, radius)
-            )
+            fade = _smoothstep(0.0, RING_BIRTH, age) * (1.0 - 0.6 * _smoothstep(0.3 * half_width, half_width, radius))
             light += _bump(d - radius, 6.0) * fade
             age += self.period
         return min(light, 1.0)
@@ -401,9 +411,7 @@ class _Scan:
             reach = d["reach"]
             ax = abs(x)
             drawn = d["unfold"] * (1.0 - _smoothstep(max(reach - 14.0, 0.0), max(reach, 0.001), ax))
-            amplitude = drawn * (
-                1.0 - _smoothstep(max(reach - 22.0, 0.0), max(reach - 3.0, 0.001), ax)
-            )
+            amplitude = drawn * (1.0 - _smoothstep(max(reach - 22.0, 0.0), max(reach - 3.0, 0.001), ax))
             beam = d["head"] * _bump(ax - reach, 6.0)
             swell = 1.8 * d["unfold"] * (d["head"] / 2.8) * _bump(ax - max(reach - 14.0, 0.0), 14.0)
             return amplitude, amplitude + beam, swell
@@ -502,8 +510,9 @@ class DotScope:
             shift=self.shift,
         )
 
-    def advance(self, dt: float, *, stage: str, loudness: float = -60.0,
-                visible: bool = True, reduce_motion: bool = False) -> None:
+    def advance(
+        self, dt: float, *, stage: str, loudness: float = -60.0, visible: bool = True, reduce_motion: bool = False
+    ) -> None:
         """Advance by ``dt`` seconds in fixed 120 Hz steps."""
         if stage != self.stage:
             if stage == DONE:
@@ -608,9 +617,11 @@ class DotScope:
 
     def _process_head(self, elapsed: float) -> float:
         pass_s = max(self.tuning.shimmer_pass, 0.05)
-        return (2.2 + abs(math.sin(math.pi * (elapsed / pass_s + 0.5)))) * _smoothstep(
-            0.0, 0.14, elapsed
-        ) * self.tuning.shimmer
+        return (
+            (2.2 + abs(math.sin(math.pi * (elapsed / pass_s + 0.5))))
+            * _smoothstep(0.0, 0.14, elapsed)
+            * self.tuning.shimmer
+        )
 
     def _process_front(self, elapsed: float, width: float) -> float:
         pass_s = max(self.tuning.shimmer_pass, 0.05)
@@ -631,7 +642,11 @@ class DotScope:
             if self.crisp_start:
                 return still(1.0)
             return _Scan(
-                1.0, 1.0, 1.0, min(e / 0.3, 1.0), "enter",
+                1.0,
+                1.0,
+                1.0,
+                min(e / 0.3, 1.0),
+                "enter",
                 reach=(width / 2.0 + 12.0) * _pass_position(e / ENTER),
                 head=2.8 * (1.0 - _smoothstep(0.08, ENTER, e)),
                 unfold=_smoothstep(0.0, 0.1, e),
@@ -642,7 +657,8 @@ class DotScope:
             sweep = self.tuning.processing == "sweep"
             beam = (
                 self._process_head(self.done_from + e) * (1.0 - _smoothstep(0.0, BEAM_FADE, e))
-                if sweep and self.done_from > 0.0 else 0.0
+                if sweep and self.done_from > 0.0
+                else 0.0
             )
             return _Scan(
                 0.0 if sweep else WORK_HELIX,
@@ -663,7 +679,11 @@ class DotScope:
         if self.tuning.processing != "sweep":
             enter = _smoothstep(0.0, 0.35, e)
             return _Scan(
-                1.0 + (WORK_HELIX - 1.0) * enter, 1.0, 1.0, 1.0, "work",
+                1.0 + (WORK_HELIX - 1.0) * enter,
+                1.0,
+                1.0,
+                1.0,
+                "work",
                 working=self._working(e),
                 head=2.5 * _smoothstep(0.05, 0.3, e) * self.tuning.shimmer,
                 swell=0.9 * enter,
@@ -713,9 +733,7 @@ class DotScope:
                 spread = 0.0
                 for c, (spatial, phase) in enumerate(zip(SPATIAL, trace.phases)):
                     spread += trace.past(delay, 1 + c) * math.sin(TAU * spatial * xn - phase)
-                helix = (
-                    rest + swell + half * 0.55 * a * reach
-                ) * math.sin(TAU * half_cycles * xn - self.carrier)
+                helix = (rest + swell + half * 0.55 * a * reach) * math.sin(TAU * half_cycles * xn - self.carrier)
                 y = half * math.tanh((helix + half * 0.7 * spread * reach) / half) * ends * amplitude
                 ys[s] = mid - sign * y
                 spatial = (0.3 + 0.7 * min(a * 1.8, 1.0)) * (0.45 + 0.55 * ends)
@@ -831,7 +849,7 @@ def demo_level(time: float) -> float:
     rate = TAU * (4.3 + 0.6 * math.sin(phrase * 1.7))
     syllable = 0.5 + 0.5 * math.sin(rate * t + phrase)
     stress = 0.75 + 0.25 * math.sin(TAU * 1.1 * t + 2.0 * phrase)
-    return _clamp(0.08 + 0.82 * shape * (syllable ** 1.6) * stress, 0.0, 1.0)
+    return _clamp(0.08 + 0.82 * shape * (syllable**1.6) * stress, 0.0, 1.0)
 
 
 def demo_loudness(time: float) -> float:
@@ -879,14 +897,33 @@ def _load_native():
         lib.freefall_scope_set_processing.argtypes = [ctypes.c_void_p, ctypes.c_int]
         lib.freefall_scope_set_tuning.restype = None
         lib.freefall_scope_set_tuning.argtypes = [
-            ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_float, ctypes.c_float,
-            ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_float,
-            ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_float,
-            ctypes.c_float, ctypes.c_float, ctypes.c_float,
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_float,
+            ctypes.c_float,
+            ctypes.c_float,
+            ctypes.c_float,
+            ctypes.c_float,
+            ctypes.c_float,
+            ctypes.c_float,
+            ctypes.c_float,
+            ctypes.c_float,
+            ctypes.c_float,
+            ctypes.c_float,
+            ctypes.c_float,
+            ctypes.c_float,
+            ctypes.c_float,
+            ctypes.c_float,
         ]
         lib.freefall_scope_advance.restype = None
         lib.freefall_scope_advance.argtypes = [
-            ctypes.c_void_p, ctypes.c_float, ctypes.c_int, ctypes.c_float, ctypes.c_int, ctypes.c_int,
+            ctypes.c_void_p,
+            ctypes.c_float,
+            ctypes.c_int,
+            ctypes.c_float,
+            ctypes.c_int,
+            ctypes.c_int,
         ]
         lib.freefall_scope_dots.restype = ctypes.c_int
         lib.freefall_scope_dots.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_float)]
@@ -920,10 +957,23 @@ class NativeDotScope:
     def _apply_tuning(self) -> None:
         t = self.tuning
         self._lib.freefall_scope_set_tuning(
-            self._handle, int(t.columns), int(t.rows), float(t.spacing), float(t.width),
-            float(t.processing_width), float(t.height), float(t.braid_speed), float(t.helix_cycles),
-            float(t.gain), float(t.response), float(t.release), float(t.history_speed),
-            float(t.phosphor), float(t.glow), float(t.saturation), float(t.shimmer_pass),
+            self._handle,
+            int(t.columns),
+            int(t.rows),
+            float(t.spacing),
+            float(t.width),
+            float(t.processing_width),
+            float(t.height),
+            float(t.braid_speed),
+            float(t.helix_cycles),
+            float(t.gain),
+            float(t.response),
+            float(t.release),
+            float(t.history_speed),
+            float(t.phosphor),
+            float(t.glow),
+            float(t.saturation),
+            float(t.shimmer_pass),
             float(t.shimmer),
         )
         self.columns = int(self._lib.freefall_scope_columns(self._handle))
@@ -939,11 +989,16 @@ class NativeDotScope:
     def restart(self, reduce_motion: bool = False) -> None:
         self._lib.freefall_scope_restart(self._handle, 1 if reduce_motion else 0)
 
-    def advance(self, dt: float, *, stage: str, loudness: float = -60.0,
-                visible: bool = True, reduce_motion: bool = False) -> None:
+    def advance(
+        self, dt: float, *, stage: str, loudness: float = -60.0, visible: bool = True, reduce_motion: bool = False
+    ) -> None:
         self._lib.freefall_scope_advance(
-            self._handle, float(dt), _STAGE_IDS.get(stage, 0), float(loudness),
-            1 if visible else 0, 1 if reduce_motion else 0,
+            self._handle,
+            float(dt),
+            _STAGE_IDS.get(stage, 0),
+            float(loudness),
+            1 if visible else 0,
+            1 if reduce_motion else 0,
         )
 
     def dots(self) -> list[tuple[float, float]]:
@@ -955,9 +1010,21 @@ class NativeDotScope:
         self._lib.freefall_scope_pose(self._handle, self._pose_buf)
         b = self._pose_buf
         return DotPose(
-            width=b[0], height=b[1], opacity=b[2], scale=b[3], softness=b[4], cool=b[5],
-            fail=b[6], glow=b[7], grid=b[8], live=b[9], reveal=b[10], level=b[11],
-            clock=b[12], done=b[13], shift=b[14],
+            width=b[0],
+            height=b[1],
+            opacity=b[2],
+            scale=b[3],
+            softness=b[4],
+            cool=b[5],
+            fail=b[6],
+            glow=b[7],
+            grid=b[8],
+            live=b[9],
+            reveal=b[10],
+            level=b[11],
+            clock=b[12],
+            done=b[13],
+            shift=b[14],
         )
 
     def __del__(self):
@@ -1026,9 +1093,11 @@ def dot_specs(
             row = abs(y) / half_h
             floor = unlit * (1.0 - 0.7 * _smoothstep(0.35, 0.95, row)) * presence * pose.grid
             alpha = floor + (full - floor) * (power ** (curve * _lerp(1.4, 1.0, fresh)))
-            r = (0.25 + 0.17 * (power ** 0.6)) * _lerp(
-                1.0, _lerp(0.82, 1.0, fresh), _smoothstep(0.03, 0.2, power)
-            ) * pitch
+            r = (
+                (0.25 + 0.17 * (power**0.6))
+                * _lerp(1.0, _lerp(0.82, 1.0, fresh), _smoothstep(0.03, 0.2, power))
+                * pitch
+            )
             core = _clamp(power * power * 1.1, 0.0, 0.9) * _lerp(0.3, 1.0, fresh)
             color = _mix3(pal.base, pal.core, core)
             specs.append((x, y, r, alpha * mask, color, power))

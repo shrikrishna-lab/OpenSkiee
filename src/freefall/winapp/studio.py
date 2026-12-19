@@ -20,9 +20,7 @@ from .theme import (
     FONT_BODY,
     FONT_CALLOUT,
     FONT_CAPTION,
-    FONT_HEADLINE,
     FONT_LABEL,
-    FONT_MONO,
     FONT_MONO_STRONG,
     INSTANT_COMMAND_GROUPS,
     MODE_META,
@@ -60,7 +58,9 @@ def _measure(text: str, font: Any) -> int:
         return len(text) * 7
 
 
-def _label(parent: tk.Misc, text: str, size: int = 10, color: str | None = None, bold: bool = False, **kw: Any) -> tk.Label:
+def _label(
+    parent: tk.Misc, text: str, size: int = 10, color: str | None = None, bold: bool = False, **kw: Any
+) -> tk.Label:
     bg = kw.pop("bg", None) or _bg(parent)
     weight = "bold" if bold else "normal"
     font = kw.pop("font", None) or (FONT, size, weight)
@@ -71,8 +71,16 @@ def _txt(parent: tk.Misc, text: str, *, bg: str, fg: str, font: Any, **kw: Any) 
     """Compact flat label (no stock Tk border padding) for workspace content."""
     kw.setdefault("anchor", "w")
     return tk.Label(
-        parent, text=text, bg=bg, fg=fg, font=font,
-        bd=0, padx=0, pady=0, highlightthickness=0, **kw,
+        parent,
+        text=text,
+        bg=bg,
+        fg=fg,
+        font=font,
+        bd=0,
+        padx=0,
+        pady=0,
+        highlightthickness=0,
+        **kw,
     )
 
 
@@ -119,7 +127,9 @@ def _draw_icon(cv: tk.Canvas, kind: str, cx: float, cy: float, color: str, s: fl
 
     if kind == "home":
         cv.create_line(*p(-6, 0), *p(0, -6), *p(6, 0), fill=color, width=w, capstyle="round", joinstyle="round")
-        cv.create_line(*p(-4, -1), *p(-4, 5), *p(4, 5), *p(4, -1), fill=color, width=w, capstyle="round", joinstyle="round")
+        cv.create_line(
+            *p(-4, -1), *p(-4, 5), *p(4, 5), *p(4, -1), fill=color, width=w, capstyle="round", joinstyle="round"
+        )
     elif kind == "search":
         cv.create_oval(*p(-5, -5), *p(2, 2), outline=color, width=w)
         cv.create_line(*p(1.5, 1.5), *p(5.5, 5.5), fill=color, width=w, capstyle="round")
@@ -128,8 +138,14 @@ def _draw_icon(cv: tk.Canvas, kind: str, cx: float, cy: float, color: str, s: fl
         cv.create_line(*p(0, -3), *p(0, 0.5), *p(2.6, 1.8), fill=color, width=w, capstyle="round", joinstyle="round")
     elif kind == "bolt":
         cv.create_polygon(
-            *p(1, -6), *p(-4, 0.5), *p(-0.5, 0.5), *p(-1, 6), *p(4, -0.5), *p(0.5, -0.5),
-            fill=color, outline="",
+            *p(1, -6),
+            *p(-4, 0.5),
+            *p(-0.5, 0.5),
+            *p(-1, 6),
+            *p(4, -0.5),
+            *p(0.5, -0.5),
+            fill=color,
+            outline="",
         )
     elif kind == "chart":
         cv.create_line(*p(-5, 5), *p(5, 5), fill=color, width=w, capstyle="round")
@@ -144,7 +160,9 @@ def _draw_icon(cv: tk.Canvas, kind: str, cx: float, cy: float, color: str, s: fl
             cv.create_line(
                 *p(math.cos(a) * 4.0, math.sin(a) * 4.0),
                 *p(math.cos(a) * 6.2, math.sin(a) * 6.2),
-                fill=color, width=w, capstyle="round",
+                fill=color,
+                width=w,
+                capstyle="round",
             )
     elif kind == "edit":
         cv.create_line(*p(-4.5, 4.5), *p(3.2, -3.2), fill=color, width=w, capstyle="round")
@@ -156,8 +174,15 @@ def _draw_icon(cv: tk.Canvas, kind: str, cx: float, cy: float, color: str, s: fl
     elif kind == "mic":
         cv.create_oval(cx - 2.4 * s, cy - 6 * s, cx + 2.4 * s, cy + 1 * s, outline=color, width=w)
         cv.create_arc(
-            cx - 4.6 * s, cy - 3.6 * s, cx + 4.6 * s, cy + 3.4 * s,
-            start=180, extent=180, style="arc", outline=color, width=w,
+            cx - 4.6 * s,
+            cy - 3.6 * s,
+            cx + 4.6 * s,
+            cy + 3.4 * s,
+            start=180,
+            extent=180,
+            style="arc",
+            outline=color,
+            width=w,
         )
         cv.create_line(cx, cy + 3.4 * s, cx, cy + 5.6 * s, fill=color, width=w, capstyle="round")
         cv.create_line(cx - 3 * s, cy + 5.6 * s, cx + 3 * s, cy + 5.6 * s, fill=color, width=w, capstyle="round")
@@ -170,9 +195,13 @@ def _draw_icon(cv: tk.Canvas, kind: str, cx: float, cy: float, color: str, s: fl
         cv.create_line(*p(-4, -4), *p(4, 4), fill=color, width=w, capstyle="round")
         cv.create_line(*p(4, -4), *p(-4, 4), fill=color, width=w, capstyle="round")
     elif kind == "check":
-        cv.create_line(*p(-4.5, 0.5), *p(-1.2, 4), *p(4.8, -3.6), fill=color, width=w, capstyle="round", joinstyle="round")
+        cv.create_line(
+            *p(-4.5, 0.5), *p(-1.2, 4), *p(4.8, -3.6), fill=color, width=w, capstyle="round", joinstyle="round"
+        )
     elif kind == "chevron":
-        cv.create_line(*p(-3.5, -1.8), *p(0, 1.8), *p(3.5, -1.8), fill=color, width=w, capstyle="round", joinstyle="round")
+        cv.create_line(
+            *p(-3.5, -1.8), *p(0, 1.8), *p(3.5, -1.8), fill=color, width=w, capstyle="round", joinstyle="round"
+        )
     elif kind == "spark":
         cv.create_line(*p(0, -5), *p(0, 5), fill=color, width=w, capstyle="round")
         cv.create_line(*p(-5, 0), *p(5, 0), fill=color, width=w, capstyle="round")
@@ -180,7 +209,9 @@ def _draw_icon(cv: tk.Canvas, kind: str, cx: float, cy: float, color: str, s: fl
         cv.create_line(*p(3, -3), *p(-3, 3), fill=color, width=max(1, w - 1), capstyle="round")
     elif kind == "layers":
         cv.create_polygon(*p(0, -5.5), *p(5.5, -2.5), *p(0, 0.5), *p(-5.5, -2.5), outline=color, fill="", width=w)
-        cv.create_line(*p(-5.5, 0.5), *p(0, 3.5), *p(5.5, 0.5), fill=color, width=w, capstyle="round", joinstyle="round")
+        cv.create_line(
+            *p(-5.5, 0.5), *p(0, 3.5), *p(5.5, 0.5), fill=color, width=w, capstyle="round", joinstyle="round"
+        )
     else:
         cv.create_oval(*p(-4, -4), *p(4, 4), outline=color, width=w)
 
@@ -380,7 +411,11 @@ def _card(
         cv.delete("cardbg")
         cv.create_polygon(
             rounded_rect_points(1, 1, w - 1, h - 1, radius),
-            fill=fill, outline=line, width=1, smooth=True, tags="cardbg",
+            fill=fill,
+            outline=line,
+            width=1,
+            smooth=True,
+            tags="cardbg",
         )
         cv.tag_lower("cardbg")
 
@@ -430,8 +465,13 @@ class _Toggle(tk.Canvas):
         blue_accent: bool = False,
     ):
         super().__init__(
-            parent, width=self.WIDTH, height=self.HEIGHT, bg=_bg(parent),
-            highlightthickness=0, bd=0, cursor="hand2",
+            parent,
+            width=self.WIDTH,
+            height=self.HEIGHT,
+            bg=_bg(parent),
+            highlightthickness=0,
+            bd=0,
+            cursor="hand2",
         )
         self._var = var
         self._pal = pal
@@ -523,8 +563,13 @@ class _SegmentedControl(tk.Canvas):
         self._hover = -1
         self._photo: Any = None
         super().__init__(
-            parent, width=self._total_w, height=self._height, bg=_bg(parent),
-            highlightthickness=0, bd=0, cursor="hand2",
+            parent,
+            width=self._total_w,
+            height=self._height,
+            bg=_bg(parent),
+            highlightthickness=0,
+            bd=0,
+            cursor="hand2",
         )
         self._draw()
         self._trace = var.trace_add("write", lambda *a: self._draw())
@@ -579,13 +624,25 @@ class _SegmentedControl(tk.Canvas):
         p = self._pal
         dark = p.is_dark
         sel = self._selected_idx()
-        sel_rim = blend_hex(p.seg_selected_top, "#FFFFFF", 0.22) if dark else blend_hex(p.seg_selected_top, "#000000", 0.06)
+        sel_rim = (
+            blend_hex(p.seg_selected_top, "#FFFFFF", 0.22) if dark else blend_hex(p.seg_selected_top, "#000000", 0.06)
+        )
         hover_fill = (255, 255, 255, 18) if dark else (0, 0, 0, 10)
         img = app_glass.segmented_image(
-            self._widths, self._labels, sel, self._hover if sel != self._hover else -1,
-            self._height, self._font_px,
-            p.seg_track, p.seg_track_rim, p.seg_selected_top, p.seg_selected_bottom,
-            sel_rim, p.seg_selected_text, p.seg_text, hover_fill,
+            self._widths,
+            self._labels,
+            sel,
+            self._hover if sel != self._hover else -1,
+            self._height,
+            self._font_px,
+            p.seg_track,
+            p.seg_track_rim,
+            p.seg_selected_top,
+            p.seg_selected_bottom,
+            sel_rim,
+            p.seg_selected_text,
+            p.seg_text,
+            hover_fill,
         )
         self._photo = ImageTk.PhotoImage(img, master=self)
         self.delete("all")
@@ -612,8 +669,12 @@ class GlassCard(tk.Canvas):
         self._fill = fill or pal.glass_card
         self._inner_bg = kw.pop("inner_bg", None) or self._fill
         super().__init__(
-            parent, bg=self._outer_bg, highlightthickness=0, bd=0,
-            height=int(kw.pop("height", 60)), **kw,
+            parent,
+            bg=self._outer_bg,
+            highlightthickness=0,
+            bd=0,
+            height=int(kw.pop("height", 60)),
+            **kw,
         )
         self.inner = tk.Frame(self, bg=self._inner_bg)
         self._win = self.create_window(padx, pady, window=self.inner, anchor="nw")
@@ -648,8 +709,13 @@ class GlassCard(tk.Canvas):
             self._size = (w, h)
             p = self._pal
             img = app_glass.card_image(
-                w, h, self._radius, p.glass_card_top, p.glass_card_bottom,
-                p.glass_rim_top, p.glass_rim_bottom,
+                w,
+                h,
+                self._radius,
+                p.glass_card_top,
+                p.glass_card_bottom,
+                p.glass_rim_top,
+                p.glass_rim_bottom,
             )
             self._photo = ImageTk.PhotoImage(img, master=self)
             self.itemconfigure(self._img_item, image=self._photo)
@@ -681,26 +747,45 @@ class GlassInput(tk.Canvas):
         self._focus = False
         self._photo: Any = None
         super().__init__(
-            parent, width=self._width, height=self._height, bg=self._outer_bg,
-            highlightthickness=0, bd=0,
+            parent,
+            width=self._width,
+            height=self._height,
+            bg=self._outer_bg,
+            highlightthickness=0,
+            bd=0,
         )
         self._img_item = self.create_image(0, 0, anchor="nw")
         self.entry = tk.Entry(
-            self, textvariable=var, show=show, bg=pal.field_fill, fg=pal.ink,
-            insertbackground=pal.ink, relief="flat", bd=0, highlightthickness=0,
+            self,
+            textvariable=var,
+            show=show,
+            bg=pal.field_fill,
+            fg=pal.ink,
+            insertbackground=pal.ink,
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
             font=self._font_spec,
             selectbackground=blend_hex(pal.field_fill, pal.canopy, 0.45),
             selectforeground="#FFFFFF",
         )
         self._win = self.create_window(
-            11, self._height / 2.0, window=self.entry, anchor="w",
-            width=self._width - 22, height=self._height - 12,
+            11,
+            self._height / 2.0,
+            window=self.entry,
+            anchor="w",
+            width=self._width - 22,
+            height=self._height - 12,
         )
         self._ph: tk.Label | None = None
         if placeholder:
             self._ph = tk.Label(
-                self.entry, text=placeholder, bg=pal.field_fill, fg=pal.glass_muted,
-                font=self._font_spec, cursor="xterm",
+                self.entry,
+                text=placeholder,
+                bg=pal.field_fill,
+                fg=pal.glass_muted,
+                font=self._font_spec,
+                cursor="xterm",
             )
             self._ph.bind("<Button-1>", lambda _e: self.entry.focus_set())
         self._trace = var.trace_add("write", lambda *a: self._sync_placeholder())
@@ -752,7 +837,13 @@ class GlassInput(tk.Canvas):
         p = self._pal
         rim = p.canopy if self._focus else p.field_border
         img = app_glass.card_image(
-            self._width, self._height, 9, p.field_fill, p.field_fill, rim, rim,
+            self._width,
+            self._height,
+            9,
+            p.field_fill,
+            p.field_fill,
+            rim,
+            rim,
         )
         self._photo = ImageTk.PhotoImage(img, master=self)
         self.itemconfigure(self._img_item, image=self._photo)
@@ -814,7 +905,13 @@ def _choice_bar(
     """Segmented choice control (Apple-style); returns the wrapper frame."""
     row = tk.Frame(parent, bg=_bg(parent))
     ctrl = _SegmentedControl(
-        row, var, options, pal, font=font or FONT_CALLOUT, height=height, padx=padx,
+        row,
+        var,
+        options,
+        pal,
+        font=font or FONT_CALLOUT,
+        height=height,
+        padx=padx,
     )
     ctrl.pack(side="left")
     row._segmented = ctrl  # type: ignore[attr-defined]
@@ -839,7 +936,9 @@ def _section_label(
     row = tk.Frame(parent, bg=_bg(parent))
     tk.Label(row, text=text.upper(), bg=_bg(parent), fg=pal.ink3, font=(FONT, 8, "bold")).pack(side="left")
     if trailing:
-        lbl = tk.Label(row, text=trailing, bg=_bg(row), fg=pal.ink2, font=FONT_CAPTION, cursor="hand2" if command else "")
+        lbl = tk.Label(
+            row, text=trailing, bg=_bg(row), fg=pal.ink2, font=FONT_CAPTION, cursor="hand2" if command else ""
+        )
         lbl.pack(side="right")
         if command is not None:
             lbl.bind("<Button-1>", lambda _e: command())
@@ -977,7 +1076,11 @@ class Studio:
             self._panel_cv.delete("panelbg")
             self._panel_cv.create_polygon(
                 rounded_rect_points(1, 1, w - 1, h - 1, 16),
-                fill=p.surface_sunken, outline=p.hairline, width=1, smooth=True, tags="panelbg",
+                fill=p.surface_sunken,
+                outline=p.hairline,
+                width=1,
+                smooth=True,
+                tags="panelbg",
             )
             self._panel_cv.tag_lower("panelbg")
             self._panel_cv.itemconfigure(self._panel_win, width=max(80, w - 16), height=max(80, h - 16))
@@ -1045,16 +1148,31 @@ class Studio:
 
         # New command
         new_btn = _PillButton(
-            pad, "New command", self._new_command, pal=p,
-            icon="edit", font=FONT_LABEL, height=36, padx=12, radius=10,
-            bg=blend_hex(p.surface, p.ink, 0.055), border=p.hairline, fg=p.ink,
-            stretch=True, align="w",
+            pad,
+            "New command",
+            self._new_command,
+            pal=p,
+            icon="edit",
+            font=FONT_LABEL,
+            height=36,
+            padx=12,
+            radius=10,
+            bg=blend_hex(p.surface, p.ink, 0.055),
+            border=p.hairline,
+            fg=p.ink,
+            stretch=True,
+            align="w",
         )
         new_btn.pack(fill="x", pady=(0, 10))
 
         # navigation
         tk.Label(
-            pad, text="WORKSPACE", bg=p.surface, fg=p.ink3, font=("Segoe UI Semibold", 8), anchor="w",
+            pad,
+            text="WORKSPACE",
+            bg=p.surface,
+            fg=p.ink3,
+            font=("Segoe UI Semibold", 8),
+            anchor="w",
         ).pack(fill="x", padx=8, pady=(2, 6))
         nav_defs = (
             ("home", "Home", "home"),
@@ -1077,17 +1195,38 @@ class Studio:
         self._side_dot = tk.Canvas(srow, width=10, height=10, bg=p.surface, highlightthickness=0, bd=0)
         self._side_dot.pack(side="left", padx=(0, 7))
         self._side_status_lbl = tk.Label(
-            srow, text="Starting…", bg=p.surface, fg=p.ink, font=FONT_CALLOUT, anchor="w",
+            srow,
+            text="Starting…",
+            bg=p.surface,
+            fg=p.ink,
+            font=FONT_CALLOUT,
+            anchor="w",
         )
         self._side_status_lbl.pack(side="left")
         self._side_mode_lbl = tk.Label(
-            bottom, text="", bg=p.surface, fg=p.ink3, font=FONT_CAPTION, anchor="w",
+            bottom,
+            text="",
+            bg=p.surface,
+            fg=p.ink3,
+            font=FONT_CAPTION,
+            anchor="w",
         )
         self._side_mode_lbl.pack(fill="x", padx=4, pady=(1, 6))
         quit_btn = _PillButton(
-            bottom, "Quit OpenSkiee", self.quit, pal=p,
-            bg=p.surface, border=p.surface, fg=p.ink3, font=FONT_CAPTION, height=30,
-            hover=blend_hex(p.surface, p.ink, 0.06), stretch=True, align="w", padx=10, radius=8,
+            bottom,
+            "Quit OpenSkiee",
+            self.quit,
+            pal=p,
+            bg=p.surface,
+            border=p.surface,
+            fg=p.ink3,
+            font=FONT_CAPTION,
+            height=30,
+            hover=blend_hex(p.surface, p.ink, 0.06),
+            stretch=True,
+            align="w",
+            padx=10,
+            radius=8,
         )
         quit_btn.pack(fill="x")
         self._refresh_sidebar_status()
@@ -1102,7 +1241,6 @@ class Studio:
         return p.cutaway
 
     def _refresh_sidebar_status(self) -> None:
-        p = self.palette
         lbl = getattr(self, "_side_status_lbl", None)
         if lbl is not None and lbl.winfo_exists():
             text = str(getattr(self, "_status_text", "") or "Starting…")
@@ -1136,7 +1274,7 @@ class Studio:
         cfg = getattr(self, "cfg", None)
         val = str(getattr(self, "_provider_label", "") or getattr(cfg, "provider", "") or "Demo")
         if val.startswith("openrouter:"):
-            val = val[len("openrouter:"):]
+            val = val[len("openrouter:") :]
         if "/" in val and len(val) > 22:
             val = val.rsplit("/", 1)[-1]
         if len(val) > 22:
@@ -1164,16 +1302,34 @@ class Studio:
             (f"Model · {self._model_short()}  ⌄", lambda: self._open_settings("Models")),
         ):
             _PillButton(
-                top, label, cmd, pal=p, bg=bg, hover=ghost_hover, border=bg,
-                fg=p.glass_muted, font=FONT_CAPTION, height=24, padx=8, radius=7,
+                top,
+                label,
+                cmd,
+                pal=p,
+                bg=bg,
+                hover=ghost_hover,
+                border=bg,
+                fg=p.glass_muted,
+                font=FONT_CAPTION,
+                height=24,
+                padx=8,
+                radius=7,
             ).pack(side="left", padx=(0, 2))
 
         mid = tk.Frame(comp, bg=bg)
         mid.pack(fill="x")
         self._entry = tk.Entry(
-            mid, textvariable=self._draft, font=(FONT, 11), bg=bg, fg=p.ink,
-            insertbackground=p.ink, relief="flat", bd=0, highlightthickness=0,
-            selectbackground=blend_hex(bg, p.canopy, 0.5), selectforeground="#FFFFFF",
+            mid,
+            textvariable=self._draft,
+            font=(FONT, 11),
+            bg=bg,
+            fg=p.ink,
+            insertbackground=p.ink,
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+            selectbackground=blend_hex(bg, p.canopy, 0.5),
+            selectforeground="#FFFFFF",
         )
         self._entry.pack(side="left", fill="x", expand=True, ipady=5, padx=(2, 8))
         self._entry.bind("<Return>", self._on_composer_return)
@@ -1195,8 +1351,11 @@ class Studio:
         self._mic_btn.bind("<Leave>", lambda _e: self._set_mic_hover(False))
 
         self._composer_hint = tk.Label(
-            self._entry, text="Ask OpenSkiee anything…",
-            bg=bg, fg=p.glass_muted, font=(FONT, 11),
+            self._entry,
+            text="Ask OpenSkiee anything…",
+            bg=bg,
+            fg=p.glass_muted,
+            font=(FONT, 11),
         )
         self._draw_mic_btn()
         self._draw_send_btn()
@@ -1205,8 +1364,11 @@ class Studio:
         foot = tk.Frame(comp, bg=bg)
         foot.pack(fill="x", pady=(8, 0))
         tk.Label(
-            foot, text="Enter ↵ to run   ·   Ctrl+K to focus",
-            bg=bg, fg=p.glass_muted, font=FONT_CAPTION,
+            foot,
+            text="Enter ↵ to run   ·   Ctrl+K to focus",
+            bg=bg,
+            fg=p.glass_muted,
+            font=FONT_CAPTION,
         ).pack(side="left")
         tk.Label(foot, text="Esc ×2 to stop", bg=bg, fg=p.glass_muted, font=FONT_CAPTION).pack(side="right")
 
@@ -1324,14 +1486,31 @@ class Studio:
         status = str(getattr(self, "_status_text", "") or "Starting…")
         chip_bg = blend_hex(p.surface_sunken, p.ink, 0.06)
         _PillButton(
-            box, f"{self._mode_label()}  ⌄", self._mode, pal=p,
-            dot=p.canopy, bg=chip_bg, hover=blend_hex(p.surface_sunken, p.ink, 0.11),
-            border=p.hairline, fg=p.ink2, font=FONT_CAPTION, height=26, padx=10,
+            box,
+            f"{self._mode_label()}  ⌄",
+            self._mode,
+            pal=p,
+            dot=p.canopy,
+            bg=chip_bg,
+            hover=blend_hex(p.surface_sunken, p.ink, 0.11),
+            border=p.hairline,
+            fg=p.ink2,
+            font=FONT_CAPTION,
+            height=26,
+            padx=10,
         ).pack(side="left", padx=(0, 6))
         _PillButton(
-            box, status[:26], None, pal=p,
-            dot=self._status_color(status), bg=chip_bg, border=p.hairline, fg=p.ink2,
-            font=FONT_CAPTION, height=26, padx=10,
+            box,
+            status[:26],
+            None,
+            pal=p,
+            dot=self._status_color(status),
+            bg=chip_bg,
+            border=p.hairline,
+            fg=p.ink2,
+            font=FONT_CAPTION,
+            height=26,
+            padx=10,
         ).pack(side="left")
 
     def _switch_page(self, page: str) -> None:
@@ -1457,14 +1636,30 @@ class Studio:
         icon.pack(side="left", padx=(2, 8))
         var = tk.StringVar(master=self.root, value=initial)
         entry = tk.Entry(
-            row, textvariable=var, bg=bg, fg=pal.ink, insertbackground=pal.ink,
-            relief="flat", bd=0, highlightthickness=0, font=FONT_BODY,
-            selectbackground=blend_hex(bg, pal.canopy, 0.45), selectforeground="#FFFFFF",
+            row,
+            textvariable=var,
+            bg=bg,
+            fg=pal.ink,
+            insertbackground=pal.ink,
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+            font=FONT_BODY,
+            selectbackground=blend_hex(bg, pal.canopy, 0.45),
+            selectforeground="#FFFFFF",
         )
         entry.pack(side="left", fill="x", expand=True, ipady=5)
         ph = tk.Label(
-            entry, text=placeholder, bg=bg, fg=pal.glass_muted, font=FONT_BODY,
-            cursor="xterm", bd=0, padx=0, pady=0, highlightthickness=0,
+            entry,
+            text=placeholder,
+            bg=bg,
+            fg=pal.glass_muted,
+            font=FONT_BODY,
+            cursor="xterm",
+            bd=0,
+            padx=0,
+            pady=0,
+            highlightthickness=0,
         )
         ph.bind("<Button-1>", lambda _e: entry.focus_set())
 
@@ -1505,8 +1700,17 @@ class Studio:
         bg = blend_hex(card_bg, fg, 0.16 if p.is_dark else 0.11)
         rim = blend_hex(card_bg, fg, 0.24 if p.is_dark else 0.18)
         return _PillButton(
-            parent, label, None, pal=p, bg=bg, border=rim, fg=fg,
-            font=("Segoe UI Semibold", 8), height=22, padx=9, radius=7,
+            parent,
+            label,
+            None,
+            pal=p,
+            bg=bg,
+            border=rim,
+            fg=fg,
+            font=("Segoe UI Semibold", 8),
+            height=22,
+            padx=9,
+            radius=7,
         )
 
     def _activity_row(self, parent: tk.Misc, rec: Any, *, last: bool = False) -> tk.Frame:
@@ -1529,8 +1733,12 @@ class Studio:
         text_col.pack(side="left", fill="x", expand=True)
         cmd = str(getattr(rec, "command", "Task") or "Task")
         _txt(
-            text_col, cmd[:80], bg=card_bg, fg=p.ink,
-            font=("Segoe UI Semibold", 10), anchor="w",
+            text_col,
+            cmd[:80],
+            bg=card_bg,
+            fg=p.ink,
+            font=("Segoe UI Semibold", 10),
+            anchor="w",
         ).pack(fill="x")
         transcript = str(getattr(rec, "transcript", "") or "").strip()
         started = str(getattr(rec, "started_at", "") or "").strip()
@@ -1539,7 +1747,12 @@ class Studio:
         if transcript and transcript != cmd:
             meta = f"{meta}  ·  {transcript[:56]}" if meta else transcript[:64]
         _txt(
-            text_col, meta[:104], bg=card_bg, fg=p.glass_muted, font=FONT_CAPTION, anchor="w",
+            text_col,
+            meta[:104],
+            bg=card_bg,
+            fg=p.glass_muted,
+            font=FONT_CAPTION,
+            anchor="w",
         ).pack(fill="x", pady=(1, 0))
         chip = self._status_chip(row, result, card_bg)
         chip.pack(side="right", padx=(10, 2), anchor="n")
@@ -1568,11 +1781,21 @@ class Studio:
         head = tk.Frame(inner, bg=card_bg)
         head.pack(fill="x", padx=8, pady=(0, 4))
         _txt(
-            head, title, bg=card_bg, fg=p.ink, font=("Segoe UI Semibold", 11), anchor="w",
+            head,
+            title,
+            bg=card_bg,
+            fg=p.ink,
+            font=("Segoe UI Semibold", 11),
+            anchor="w",
         ).pack(side="left")
         if trailing:
             link = _txt(
-                head, trailing, bg=card_bg, fg=p.glass_muted, font=FONT_CAPTION, cursor="hand2",
+                head,
+                trailing,
+                bg=card_bg,
+                fg=p.glass_muted,
+                font=FONT_CAPTION,
+                cursor="hand2",
             )
             link.pack(side="right")
             if trailing_cmd is not None:
@@ -1584,13 +1807,23 @@ class Studio:
             body = tk.Frame(inner, bg=card_bg, padx=8, pady=10)
             body.pack(fill="x")
             _txt(
-                body, empty_title, bg=card_bg, fg=p.ink2,
-                font=("Segoe UI Semibold", 10), anchor="w",
+                body,
+                empty_title,
+                bg=card_bg,
+                fg=p.ink2,
+                font=("Segoe UI Semibold", 10),
+                anchor="w",
             ).pack(fill="x")
             if empty_sub:
                 _txt(
-                    body, empty_sub, bg=card_bg, fg=p.glass_muted, font=FONT_CAPTION,
-                    anchor="w", justify="left", wraplength=320,
+                    body,
+                    empty_sub,
+                    bg=card_bg,
+                    fg=p.glass_muted,
+                    font=FONT_CAPTION,
+                    anchor="w",
+                    justify="left",
+                    wraplength=320,
                 ).pack(fill="x", pady=(2, 0))
         else:
             for i, rec in enumerate(shown):
@@ -1607,18 +1840,42 @@ class Studio:
         if self._last_error:
             err_bg = blend_hex(p.surface_hover, p.cutaway, 0.14)
             banner_cv, banner = _card(
-                root, p, bg=err_bg, border=p.cutaway, radius=12, padx=14, pady=10,
+                root,
+                p,
+                bg=err_bg,
+                border=p.cutaway,
+                radius=12,
+                padx=14,
+                pady=10,
             )
             banner_cv.pack(fill="x", pady=(0, 12))
             brow = tk.Frame(banner, bg=err_bg)
             brow.pack(fill="x")
             tk.Label(
-                brow, text=self._last_error, bg=err_bg, fg=p.cutaway, font=FONT_BODY,
-                anchor="w", justify="left", wraplength=640, bd=0, padx=0, pady=0,
+                brow,
+                text=self._last_error,
+                bg=err_bg,
+                fg=p.cutaway,
+                font=FONT_BODY,
+                anchor="w",
+                justify="left",
+                wraplength=640,
+                bd=0,
+                padx=0,
+                pady=0,
             ).pack(side="left", fill="x", expand=True)
             _PillButton(
-                brow, "Dismiss", self._dismiss_error, pal=p, bg=p.surface_sunken,
-                border=p.hairline, fg=p.ink2, font=FONT_CAPTION, height=26, padx=10, radius=8,
+                brow,
+                "Dismiss",
+                self._dismiss_error,
+                pal=p,
+                bg=p.surface_sunken,
+                border=p.hairline,
+                fg=p.ink2,
+                font=FONT_CAPTION,
+                height=26,
+                padx=10,
+                radius=8,
             ).pack(side="right")
 
         # ===== HERO =====
@@ -1639,20 +1896,29 @@ class Studio:
         htext = tk.Frame(hero, bg=p.surface_sunken)
         htext.pack(side="left", fill="x", expand=True, anchor="n")
         _txt(
-            htext, headline, bg=p.surface_sunken, fg=p.ink,
-            font=("Segoe UI Semibold", 20), anchor="w",
+            htext,
+            headline,
+            bg=p.surface_sunken,
+            fg=p.ink,
+            font=("Segoe UI Semibold", 20),
+            anchor="w",
         ).pack(fill="x")
         sub = tk.Frame(htext, bg=p.surface_sunken)
         sub.pack(fill="x", pady=(6, 0))
         _txt(sub, "Hold", bg=p.surface_sunken, fg=p.ink2, font=FONT_BODY).pack(
-            side="left", padx=(0, 6), pady=(2, 0),
+            side="left",
+            padx=(0, 6),
+            pady=(2, 0),
         )
         hotkey = str(getattr(getattr(self, "app_state", None), "hotkey", "Ctrl+Alt+Space"))
         for part in hotkey.split("+"):
             _keycap(sub, part.strip(), p).pack(side="left", padx=(0, 4))
         _txt(
-            sub, "and speak, or type a command below", bg=p.surface_sunken,
-            fg=p.glass_muted, font=FONT_BODY,
+            sub,
+            "and speak, or type a command below",
+            bg=p.surface_sunken,
+            fg=p.glass_muted,
+            font=FONT_BODY,
         ).pack(side="left", padx=(5, 0), pady=(2, 0))
 
         # ===== HOME COLUMNS =====
@@ -1670,7 +1936,11 @@ class Studio:
         qhead = tk.Frame(qin, bg=qb)
         qhead.pack(fill="x", padx=8, pady=(0, 4))
         _txt(
-            qhead, "Quick commands", bg=qb, fg=p.ink, font=("Segoe UI Semibold", 11),
+            qhead,
+            "Quick commands",
+            bg=qb,
+            fg=p.ink,
+            font=("Segoe UI Semibold", 11),
         ).pack(side="left")
         qlink = _txt(qhead, "All →", bg=qb, fg=p.glass_muted, font=FONT_CAPTION, cursor="hand2")
         qlink.pack(side="right")
@@ -1680,14 +1950,29 @@ class Studio:
         q_hover = blend_hex(qb, p.ink, 0.05 if p.is_dark else 0.04)
         for phrase in QUICK_COMMANDS:
             _PillButton(
-                qin, phrase, lambda s=phrase: self._prefill(s), pal=p,
-                bg=qb, hover=q_hover, border=qb, fg=p.ink, font=FONT_BODY,
-                height=32, padx=8, radius=8, stretch=True, align="w",
+                qin,
+                phrase,
+                lambda s=phrase: self._prefill(s),
+                pal=p,
+                bg=qb,
+                hover=q_hover,
+                border=qb,
+                fg=p.ink,
+                font=FONT_BODY,
+                height=32,
+                padx=8,
+                radius=8,
+                stretch=True,
+                align="w",
             ).pack(fill="x", pady=1)
 
         recent = self._activity_card(
-            cols, sessions, title="Recent activity", trailing="View all →",
-            trailing_cmd=lambda: self._switch_page("history"), max_rows=4,
+            cols,
+            sessions,
+            title="Recent activity",
+            trailing="View all →",
+            trailing_cmd=lambda: self._switch_page("history"),
+            max_rows=4,
             empty_title="Nothing here yet",
             empty_sub="Hold your hotkey or type a command below to get started.",
         )
@@ -1741,7 +2026,11 @@ class Studio:
             refresh()
 
         search_card = self._glass_search(
-            root, p, getattr(self, "_search_q", ""), "Search history…", on_search,
+            root,
+            p,
+            getattr(self, "_search_q", ""),
+            "Search history…",
+            on_search,
         )
         search_card.pack(fill="x", pady=(2, 10))
 
@@ -1781,8 +2070,7 @@ class Studio:
                 if group != "All" and name != group:
                     continue
                 matched = [
-                    (label, phrases) for label, phrases in rows
-                    if not q or q in label.lower() or q in phrases.lower()
+                    (label, phrases) for label, phrases in rows if not q or q in label.lower() or q in phrases.lower()
                 ]
                 if not matched:
                     continue
@@ -1790,7 +2078,11 @@ class Studio:
                 card.pack(fill="x", pady=(0, 10))
                 inner = card.inner
                 _txt(
-                    inner, name, bg=card_bg, fg=p.ink, font=("Segoe UI Semibold", 11),
+                    inner,
+                    name,
+                    bg=card_bg,
+                    fg=p.ink,
+                    font=("Segoe UI Semibold", 11),
                 ).pack(fill="x", padx=8, pady=(0, 4))
                 for i, (label, phrases) in enumerate(matched):
                     shown += 1
@@ -1799,18 +2091,36 @@ class Studio:
                     left = tk.Frame(row, bg=card_bg)
                     left.pack(side="left", fill="x", expand=True)
                     _txt(
-                        left, label, bg=card_bg, fg=p.ink,
-                        font=("Segoe UI Semibold", 10), anchor="w",
+                        left,
+                        label,
+                        bg=card_bg,
+                        fg=p.ink,
+                        font=("Segoe UI Semibold", 10),
+                        anchor="w",
                     ).pack(fill="x")
                     _txt(
-                        left, phrases, bg=card_bg, fg=p.glass_muted, font=FONT_CAPTION,
-                        anchor="w", justify="left",
+                        left,
+                        phrases,
+                        bg=card_bg,
+                        fg=p.glass_muted,
+                        font=FONT_CAPTION,
+                        anchor="w",
+                        justify="left",
                     ).pack(fill="x", pady=(1, 0))
                     first = phrases.split(" · ")[0].strip()
                     _PillButton(
-                        row, "Use", lambda s=first: self._prefill(s), pal=p,
-                        bg=card_bg, hover=hover_bg, border=card_bg, fg=p.glass_muted,
-                        font=FONT_CAPTION, height=26, padx=10, radius=8,
+                        row,
+                        "Use",
+                        lambda s=first: self._prefill(s),
+                        pal=p,
+                        bg=card_bg,
+                        hover=hover_bg,
+                        border=card_bg,
+                        fg=p.glass_muted,
+                        font=FONT_CAPTION,
+                        height=26,
+                        padx=10,
+                        radius=8,
                     ).pack(side="right", padx=(10, 0), anchor="n", pady=(1, 0))
                     _bind_click_tree(left, lambda s=first: self._prefill(s))
                     _bind_hover_tree(row, card_bg, hover_bg)
@@ -1820,8 +2130,11 @@ class Studio:
                 card = GlassCard(results, p, padx=14, pady=14, radius=15)
                 card.pack(fill="x")
                 _txt(
-                    card.inner, "No commands match your search.", bg=card_bg,
-                    fg=p.glass_muted, font=FONT_CALLOUT,
+                    card.inner,
+                    "No commands match your search.",
+                    bg=card_bg,
+                    fg=p.glass_muted,
+                    font=FONT_CALLOUT,
                 ).pack(fill="x")
 
         def on_search(text: str) -> None:
@@ -1829,8 +2142,11 @@ class Studio:
             refresh()
 
         search_card = self._glass_search(
-            root, p, getattr(self, "_commands_q", ""),
-            "Search commands, phrases or Hindi…", on_search,
+            root,
+            p,
+            getattr(self, "_commands_q", ""),
+            "Search commands, phrases or Hindi…",
+            on_search,
         )
         search_card.pack(fill="x", pady=(2, 10))
 
@@ -1879,11 +2195,15 @@ class Studio:
             sgrid.grid_columnconfigure(i * 2, weight=1, uniform="stat")
             _txt(cell, label, bg=card_bg, fg=p.glass_muted, font=FONT_CALLOUT).pack(fill="x")
             _txt(
-                cell, value, bg=card_bg, fg=value_col,
+                cell,
+                value,
+                bg=card_bg,
+                fg=value_col,
                 font=("Segoe UI Semibold", 22),
             ).pack(fill="x", pady=(2, 0))
             _txt(cell, caption, bg=card_bg, fg=p.glass_muted, font=FONT_CAPTION).pack(
-                fill="x", pady=(1, 0),
+                fill="x",
+                pady=(1, 0),
             )
 
         # ===== ACTIVITY + SESSION =====
@@ -1899,10 +2219,17 @@ class Studio:
         ahead = tk.Frame(ainner, bg=card_bg)
         ahead.pack(fill="x")
         _txt(
-            ahead, "Activity", bg=card_bg, fg=p.ink, font=("Segoe UI Semibold", 11),
+            ahead,
+            "Activity",
+            bg=card_bg,
+            fg=p.ink,
+            font=("Segoe UI Semibold", 11),
         ).pack(side="left")
         _txt(
-            ahead, "Run duration · newest last", bg=card_bg, fg=p.glass_muted,
+            ahead,
+            "Run duration · newest last",
+            bg=card_bg,
+            fg=p.glass_muted,
             font=FONT_CAPTION,
         ).pack(side="right")
         bars = tk.Canvas(ainner, height=160, bg=card_bg, highlightthickness=0, bd=0)
@@ -1917,8 +2244,12 @@ class Studio:
             bars.create_line(0, base, w, base, fill=p.hairline)
             if not data:
                 bars.create_text(
-                    4, h / 2 - 4, text="No runs yet — your activity will appear here.",
-                    fill=p.glass_muted, font=(FONT, 9), anchor="w",
+                    4,
+                    h / 2 - 4,
+                    text="No runs yet — your activity will appear here.",
+                    fill=p.glass_muted,
+                    font=(FONT, 9),
+                    anchor="w",
                 )
                 return
             durs = [max(0.0, float(getattr(s, "duration_s", 0.0) or 0.0)) for s in data]
@@ -1935,20 +2266,28 @@ class Studio:
                 x = slot * i + (slot - bw) / 2
                 bars.create_polygon(
                     rounded_rect_points(x, base - bh, x + bw, base, min(5.0, bw / 2)),
-                    fill=col, outline="", smooth=True,
+                    fill=col,
+                    outline="",
+                    smooth=True,
                 )
                 if slot >= 44:
                     bars.create_text(
-                        x + bw / 2, base - bh - 9, text=f"{dur:.1f}s",
-                        fill=p.glass_muted, font=(FONT, 8),
+                        x + bw / 2,
+                        base - bh - 9,
+                        text=f"{dur:.1f}s",
+                        fill=p.glass_muted,
+                        font=(FONT, 8),
                     )
                 stamp = str(getattr(rec, "started_at", "") or "").strip()
                 if " " in stamp:
                     stamp = stamp.split(" ")[-1]
                 if slot >= 44 and stamp:
                     bars.create_text(
-                        x + bw / 2, base + 12, text=stamp[:5],
-                        fill=p.glass_muted, font=(FONT, 8),
+                        x + bw / 2,
+                        base + 12,
+                        text=stamp[:5],
+                        fill=p.glass_muted,
+                        font=(FONT, 8),
                     )
 
         bars.bind("<Configure>", paint_bars)
@@ -1957,7 +2296,11 @@ class Studio:
         sess.grid(row=0, column=1, sticky="nsew")
         sinner = sess.inner
         _txt(
-            sinner, "Session", bg=card_bg, fg=p.ink, font=("Segoe UI Semibold", 11),
+            sinner,
+            "Session",
+            bg=card_bg,
+            fg=p.ink,
+            font=("Segoe UI Semibold", 11),
         ).pack(fill="x", pady=(0, 4))
 
         def kv(label: str, value: str) -> None:
@@ -2002,11 +2345,17 @@ class Studio:
             head = tk.Frame(inner, bg=card_bg)
             head.pack(fill="x", pady=(0, 4))
             _txt(
-                head, "Commands by type", bg=card_bg, fg=p.ink,
+                head,
+                "Commands by type",
+                bg=card_bg,
+                fg=p.ink,
                 font=("Segoe UI Semibold", 11),
             ).pack(side="left")
             _txt(
-                head, "Matched to command groups", bg=card_bg, fg=p.glass_muted,
+                head,
+                "Matched to command groups",
+                bg=card_bg,
+                fg=p.glass_muted,
                 font=FONT_CAPTION,
             ).pack(side="right")
             peak = max(1, max(v for _, v in types))
@@ -2014,14 +2363,24 @@ class Studio:
                 row = tk.Frame(inner, bg=card_bg)
                 row.pack(fill="x", pady=3)
                 _txt(
-                    row, ctype, bg=card_bg, fg=p.ink2, font=FONT_CALLOUT,
-                    width=15, anchor="w",
+                    row,
+                    ctype,
+                    bg=card_bg,
+                    fg=p.ink2,
+                    font=FONT_CALLOUT,
+                    width=15,
+                    anchor="w",
                 ).pack(side="left")
                 bar = tk.Canvas(row, height=14, bg=card_bg, highlightthickness=0, bd=0)
                 bar.pack(side="left", fill="x", expand=True, padx=(4, 10))
                 _txt(
-                    row, str(cval), bg=card_bg, fg=p.ink, font=FONT_CALLOUT,
-                    width=3, anchor="e",
+                    row,
+                    str(cval),
+                    bg=card_bg,
+                    fg=p.ink,
+                    font=FONT_CALLOUT,
+                    width=3,
+                    anchor="e",
                 ).pack(side="right")
 
                 def paint_type(_e: Any = None, cv: tk.Canvas = bar, frac: float = cval / peak) -> None:
@@ -2029,13 +2388,16 @@ class Studio:
                     w = max(40, cv.winfo_width())
                     cv.create_polygon(
                         rounded_rect_points(0, 3, w, 11, 4),
-                        fill=p.field_fill, outline="", smooth=True,
+                        fill=p.field_fill,
+                        outline="",
+                        smooth=True,
                     )
                     fw = max(8.0, (w - 2) * frac)
                     cv.create_polygon(
                         rounded_rect_points(1, 3, 1 + fw, 11, 4),
                         fill=blend_hex(card_bg, p.canopy, 0.58 if p.is_dark else 0.62),
-                        outline="", smooth=True,
+                        outline="",
+                        smooth=True,
                     )
 
                 bar.bind("<Configure>", paint_type)

@@ -12,7 +12,6 @@ import math
 import os
 from functools import lru_cache
 
-import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 S = 4
@@ -33,6 +32,8 @@ def _mix(a: str | RGB, b: str | RGB, t: float) -> RGB:
 
 
 def _vgrad(w: int, h: int, top: str | RGB, bottom: str | RGB, *, curve: float = 1.0) -> Image.Image:
+    import numpy as np
+
     t = np.linspace(0.0, 1.0, h, dtype=np.float32) ** curve
     ta = np.array(_rgb(top), dtype=np.float32)
     ba = np.array(_rgb(bottom), dtype=np.float32)
@@ -43,6 +44,8 @@ def _vgrad(w: int, h: int, top: str | RGB, bottom: str | RGB, *, curve: float = 
 
 def _rim(outer: Image.Image, inner: Image.Image, top: str | RGB, bottom: str | RGB) -> Image.Image:
     """1px border between ``outer`` and ``inner`` masks, shading top to bottom."""
+    import numpy as np
+
     w, h = outer.size
     oa = np.asarray(outer, dtype=np.float32) / 255.0
     ia = np.asarray(inner, dtype=np.float32) / 255.0
@@ -64,7 +67,8 @@ def _rounded_pair(W: int, H: int, R: int, inset: int) -> tuple[Image.Image, Imag
     if inset > 0 and W > 2 * inset + 2 and H > 2 * inset + 2:
         ImageDraw.Draw(inner).rounded_rectangle(
             (inset, inset, W - 1 - inset, H - 1 - inset),
-            radius=max(0, R - inset), fill=255,
+            radius=max(0, R - inset),
+            fill=255,
         )
     return outer, inner
 
@@ -149,6 +153,8 @@ def segmented_image(
         return full
 
     if 0 <= hover < len(widths) and hover != selected:
+        import numpy as np
+
         hx = _seg_box(hover)
         hw, hh = hx[2] - hx[0], hx[3] - hx[1]
         hlay = Image.new("RGBA", (hw, hh), hover_fill)
@@ -161,9 +167,7 @@ def segmented_image(
         base.alpha_composite(hlay, dest=(hx[0], hx[1]))
 
     if 0 <= selected < len(widths):
-        base = Image.alpha_composite(
-            base, _capsule(_seg_box(selected), sel_top, sel_bottom, sel_rim, track_rim)
-        )
+        base = Image.alpha_composite(base, _capsule(_seg_box(selected), sel_top, sel_bottom, sel_rim, track_rim))
 
     draw = ImageDraw.Draw(base)
     x = 2
@@ -254,10 +258,10 @@ def icon_tile(kind: str, size: int, top: str, bottom: str) -> Image.Image:
     img.putalpha(mask)
     inner = Image.new("L", (W, W), 0)
     inset = max(1, S)
-    ImageDraw.Draw(inner).rounded_rectangle((inset, inset, W - 1 - inset, W - 1 - inset), radius=max(1, R - inset), fill=255)
-    img = Image.alpha_composite(
-        img, _rim(mask, inner, _mix(top, "#FFFFFF", 0.45), _mix(bottom, "#000000", 0.18))
+    ImageDraw.Draw(inner).rounded_rectangle(
+        (inset, inset, W - 1 - inset, W - 1 - inset), radius=max(1, R - inset), fill=255
     )
+    img = Image.alpha_composite(img, _rim(mask, inner, _mix(top, "#FFFFFF", 0.45), _mix(bottom, "#000000", 0.18)))
 
     d = ImageDraw.Draw(img)
     col = (255, 255, 255, 238)
@@ -269,7 +273,7 @@ def icon_tile(kind: str, size: int, top: str, bottom: str) -> Image.Image:
 
     if kind == "gear":
         c = P(13, 13)
-        r_out, r_in = 6.0 * k, 5.2 * k
+        r_out = 6.0 * k
         d.ellipse((c[0] - r_out, c[1] - r_out, c[0] + r_out, c[1] + r_out), outline=col, width=max(1, int(round(sw))))
         r = 2.3 * k
         d.ellipse((c[0] - r, c[1] - r, c[0] + r, c[1] + r), outline=col, width=max(1, int(round(sw))))

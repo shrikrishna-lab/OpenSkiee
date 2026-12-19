@@ -197,9 +197,7 @@ def button_image(kind: str, hover: bool = False, pressed: bool = False) -> Image
     ImageDraw.Draw(outer).ellipse(box, fill=255)
     inset = max(1, int(round(1.0 * S)))
     inner = Image.new("L", (W, W), 0)
-    ImageDraw.Draw(inner).ellipse(
-        (cx - rad + inset, cy - rad + inset, cx + rad - inset, cy + rad - inset), fill=255
-    )
+    ImageDraw.Draw(inner).ellipse((cx - rad + inset, cy - rad + inset, cx + rad - inset, cy + rad - inset), fill=255)
     grad.putalpha(outer)
     grad = Image.alpha_composite(grad, _rim_layer(outer, inner, rim_top, rim_bottom, rim_color))
 

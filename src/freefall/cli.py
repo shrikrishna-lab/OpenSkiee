@@ -1261,6 +1261,16 @@ def _running_apps() -> list[tuple[str, str]]:
     return out
 
 
+def _argv_utf8(text: str) -> str:
+    """Recover UTF-8 command-line text Python decoded under a non-UTF-8 locale."""
+    if os.name != "posix" or not isinstance(text, str):
+        return text
+    try:
+        return os.fsencode(text).decode("utf-8")
+    except (UnicodeError, ValueError):
+        return text
+
+
 def cmd_notes(args) -> int:
     from .app_notes import MAX_APPS, MAX_CHARS, MAX_LINES, AppNotes, AppNotesError, shown_name_hint
 
@@ -1274,6 +1284,10 @@ def cmd_notes(args) -> int:
         print(json.dumps({"ok": False, "error": message, "app": None, "apps": {}, "enabled": True}))
         return 2
     store = AppNotes.in_data_dir(cfg.data_dir)
+    if hasattr(args, "app"):
+        args.app = _argv_utf8(args.app)
+    if hasattr(args, "text"):
+        args.text = _argv_utf8(args.text)
     if getattr(args, "json", False):
         return _notes_json(args, cfg, store)
     try:

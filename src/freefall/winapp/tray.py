@@ -44,6 +44,7 @@ CMD_STOP = 1006
 CMD_QUIT = 1007
 
 LRESULT = ctypes.c_ssize_t
+_WINFUNCTYPE = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)
 
 _ICON_PATH = Path(__file__).resolve().parent / "assets" / "opskiee.ico"
 
@@ -56,7 +57,7 @@ def resolve_icon_path() -> Path | None:
 class _WndClassW(ctypes.Structure):
     _fields_ = [
         ("style", wintypes.UINT),
-        ("lpfnWndProc", ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)),
+        ("lpfnWndProc", _WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)),
         ("cbClsExtra", ctypes.c_int),
         ("cbWndExtra", ctypes.c_int),
         ("hInstance", wintypes.HINSTANCE),
@@ -198,7 +199,7 @@ class TrayIcon:
         kernel32.GetModuleHandleW.restype = wintypes.HMODULE
         hinst = wintypes.HINSTANCE(kernel32.GetModuleHandleW(None))
         cls_name = TRAY_WINDOW_CLASS
-        wndproc_t = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+        wndproc_t = _WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
 
         def wndproc(hwnd, msg, wparam, lparam):
             if msg == WM_TRAY:
