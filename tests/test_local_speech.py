@@ -190,3 +190,29 @@ def test_the_catalog_is_pinned_and_each_spec_makes_a_recognizer():
 def test_language_follows_the_user(monkeypatch):
     monkeypatch.setenv("FREEFALL_SPEECH_LANGUAGE", "fr-FR")
     assert local_speech.language(("en", "de", "es", "fr")) == "fr"
+
+
+def test_auto_language_means_detection_for_local_models():
+    # The app saves "auto"; onnx-asr rejects it as a language code.
+    assert local_speech._language_code("auto") == ""
+    assert local_speech._language_code("AUTO") == ""
+    assert local_speech._language_code("detect") == ""
+    assert local_speech._language_code("pt-BR") == "pt"
+    assert local_speech._language_code("??") == ""
+    assert local_speech.LocalTranscription("whisper:small", "auto").language_code == ""
+
+
+def test_quiet_microphone_audio_is_trimmed_and_normalized():
+    np = pytest.importorskip("numpy")
+    m = object.__new__(local_speech.Model)
+    m.np = np
+    m.spec = "whisper:small"
+    rate = local_speech.RATE
+    silence = np.zeros(rate // 2, dtype=np.float32)
+    t = np.arange(rate) / rate
+    speech = (0.02 * np.sin(2 * np.pi * 180 * t)).astype(np.float32)  # a quiet mic
+    out = m._condition(np.concatenate([silence, speech, silence]))
+    assert len(out) < len(silence) * 3  # the silent head and tail are gone
+    assert len(out) > rate // 2  # the speech itself stays
+    assert 0.09 <= float(np.sqrt(np.mean(out**2))) <= 0.11  # about -20 dBFS
+    assert float(np.abs(out).max()) <= 1.0

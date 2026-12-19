@@ -20,6 +20,8 @@ class WinAppState:
     pill_position: list[int] | None = None
     hotkey: str = "Ctrl+Alt+Space"
     language: str = "auto"
+    stt: str = ""
+    provider: str = ""
 
 
 def load_app_state(path: Path = DEFAULT_STATE_PATH) -> WinAppState:
@@ -46,6 +48,8 @@ def load_app_state(path: Path = DEFAULT_STATE_PATH) -> WinAppState:
             window_geometry=str(raw.get("window_geometry", "")),
             pill_position=pill_pos,
             hotkey=str(raw.get("hotkey", "Ctrl+Alt+Space")),
+            stt=str(raw.get("stt", "")),
+            provider=str(raw.get("provider", "")),
             language=str(raw.get("language", "auto")),
         )
         if src == LEGACY_STATE_PATH and not path.exists():

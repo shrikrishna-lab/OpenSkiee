@@ -9,11 +9,13 @@ from ctypes import wintypes
 from pathlib import Path
 from typing import Callable
 
+from .single_instance import TRAY_WINDOW_CLASS, WM_WAKE_POPOVER
+
 WM_DESTROY = 0x0002
+WM_CLOSE = 0x0010
 WM_COMMAND = 0x0111
 WM_USER = 0x0400
 WM_TRAY = WM_USER + 20
-WM_WAKE_POPOVER = WM_USER + 21
 WM_LBUTTONUP = 0x0202
 WM_RBUTTONUP = 0x0205
 WM_CONTEXTMENU = 0x007B
@@ -24,6 +26,7 @@ NIM_DELETE = 0x00000002
 NIF_MESSAGE = 0x00000001
 NIF_ICON = 0x00000002
 NIF_TIP = 0x00000004
+NIF_INFO = 0x00000010
 
 IDI_APPLICATION = 32512
 IMAGE_ICON = 1
@@ -113,6 +116,7 @@ class TrayIcon:
         self._thread: threading.Thread | None = None
         self._nid: _NotifyIconDataW | None = None
         self._ready = threading.Event()
+        self._hint_sent = False
 
     def start(self) -> None:
         if sys.platform != "win32" or self._thread is not None:
@@ -128,13 +132,33 @@ class TrayIcon:
         try:
             if visible and not self._icon_added:
                 self._nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP
-                ctypes.windll.shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(self._nid))
-                self._icon_added = True
+                self._icon_added = bool(ctypes.windll.shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(self._nid)))
             elif not visible and self._icon_added:
                 ctypes.windll.shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(self._nid))
                 self._icon_added = False
         except Exception:
             pass
+
+    @property
+    def available(self) -> bool:
+        return self._visible and self._icon_added
+
+    def prepare_hide(self) -> bool:
+        """Check that Explorer still has our icon and request one balloon per session."""
+        if not self._visible or not self._hwnd or self._nid is None:
+            return False
+        nid = self._nid
+        nid.uFlags = NIF_TIP
+        if not self._hint_sent:
+            nid.uFlags |= NIF_INFO
+            nid.szInfoTitle = "OpenSkiee is still running"
+            nid.szInfo = "Click the tray icon to reopen. Right-click and choose Quit OpenSkiee to exit."
+        if ctypes.windll.shell32.Shell_NotifyIconW(NIM_MODIFY, ctypes.byref(nid)):
+            self._hint_sent = True
+            return True
+        self._icon_added = False
+        self.set_visible(True)
+        return self._icon_added
 
     def set_tooltip(self, text: str) -> None:
         self._tooltip = text[:127]
@@ -153,7 +177,9 @@ class TrayIcon:
         try:
             if self._nid is not None:
                 ctypes.windll.shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(self._nid))
-            ctypes.windll.user32.PostMessageW(self._hwnd, WM_DESTROY, 0, 0)
+            ctypes.windll.user32.PostMessageW(self._hwnd, WM_CLOSE, 0, 0)
+            if self._thread:
+                self._thread.join(timeout=1.0)
             if self._owns_icon and self._hicon:
                 ctypes.windll.user32.DestroyIcon(self._hicon)
                 self._hicon = None
@@ -168,8 +194,10 @@ class TrayIcon:
         user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
         user32.DefWindowProcW.restype = LRESULT
 
-        hinst = kernel32.GetModuleHandleW(None)
-        cls_name = "OpenSkieeTrayWindow"
+        # ctypes defaults to a 32-bit int, truncating HINSTANCE on Win64.
+        kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+        hinst = wintypes.HINSTANCE(kernel32.GetModuleHandleW(None))
+        cls_name = TRAY_WINDOW_CLASS
         wndproc_t = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
 
         def wndproc(hwnd, msg, wparam, lparam):
@@ -216,15 +244,18 @@ class TrayIcon:
         nid.hIcon = icon
         nid.szTip = self._tooltip
         self._nid = nid
-        if self._visible:
-            shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(nid))
-            self._icon_added = True
+        if self._visible and hwnd:
+            self._icon_added = bool(shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(nid)))
         self._ready.set()
+        if not hwnd:
+            return
 
         msg = wintypes.MSG()
         while user32.GetMessageW(ctypes.byref(msg), 0, 0, 0) > 0:
             user32.TranslateMessage(ctypes.byref(msg))
             user32.DispatchMessageW(ctypes.byref(msg))
+        self._hwnd = None
+        user32.UnregisterClassW(cls_name, hinst)
         _ = cb  # keep callback alive until loop exits
 
     def _show_menu(self, hwnd: int) -> None:
@@ -232,7 +263,7 @@ class TrayIcon:
         menu = user32.CreatePopupMenu()
         try:
             user32.AppendMenuW(menu, MF_STRING, CMD_OPEN, "Open OpenSkiee")
-            user32.AppendMenuW(menu, MF_STRING, CMD_LISTEN, "Start Listening (Ctrl+Alt+Space)")
+            user32.AppendMenuW(menu, MF_STRING, CMD_LISTEN, "Start / finish listening")
             user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
             user32.AppendMenuW(menu, MF_STRING, CMD_STOP, "Stop Active Task")
             user32.AppendMenuW(menu, MF_STRING, CMD_QUIT, "Quit OpenSkiee")

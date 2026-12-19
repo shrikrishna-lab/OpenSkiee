@@ -63,13 +63,101 @@ class Palette:
     hairline: str
     hairline_strong: str
 
+    # -- Derived Apple-style surface tokens (kept as properties so Palette
+    #    stays a plain token bag and equality/light/dark tests are unchanged).
+    @property
+    def is_dark(self) -> bool:
+        try:
+            r, g, b = hex_to_rgb(self.surface)
+        except Exception:
+            return True
+        return (r + g + b) < 380
+
+    @property
+    def glass_card(self) -> str:
+        return "#1F1F24" if self.is_dark else "#FFFFFF"
+
+    @property
+    def glass_card_top(self) -> str:
+        # Flat fill so the Tk inner frame blends seamlessly with the rendered
+        # rounded card; depth comes from the rim tokens instead of a gradient.
+        return self.glass_card
+
+    @property
+    def glass_card_bottom(self) -> str:
+        return self.glass_card
+
+    @property
+    def glass_rim_top(self) -> str:
+        return "#3A3A42" if self.is_dark else "#E7E3DA"
+
+    @property
+    def glass_rim_bottom(self) -> str:
+        return "#2A2A30" if self.is_dark else "#EFECE5"
+
+    @property
+    def glass_divider(self) -> str:
+        return "#2B2B31" if self.is_dark else "#ECE8DF"
+
+    @property
+    def glass_muted(self) -> str:
+        return "#8E8E98" if self.is_dark else "#77777F"
+
+    @property
+    def field_fill(self) -> str:
+        return "#16161A" if self.is_dark else "#F5F3EE"
+
+    @property
+    def field_border(self) -> str:
+        return "#32323A" if self.is_dark else "#DCD8CE"
+
+    @property
+    def switch_on(self) -> str:
+        return "#30D158" if self.is_dark else "#34C759"
+
+    @property
+    def switch_off(self) -> str:
+        return "#3A3A41" if self.is_dark else "#D6D3CB"
+
+    @property
+    def rail_selected(self) -> str:
+        return "#232329" if self.is_dark else "#E9E6DF"
+
+    @property
+    def rail_selected_rim(self) -> str:
+        return "#313138" if self.is_dark else "#DEDAD0"
+
+    @property
+    def seg_track(self) -> str:
+        return "#1A1A1E" if self.is_dark else "#E8E5DE"
+
+    @property
+    def seg_track_rim(self) -> str:
+        return "#2B2B31" if self.is_dark else "#DAD6CC"
+
+    @property
+    def seg_selected_top(self) -> str:
+        return "#47474F" if self.is_dark else "#FFFFFF"
+
+    @property
+    def seg_selected_bottom(self) -> str:
+        return "#37373D" if self.is_dark else "#F7F5F0"
+
+    @property
+    def seg_selected_text(self) -> str:
+        return "#F7F7F9" if self.is_dark else "#1B1B1F"
+
+    @property
+    def seg_text(self) -> str:
+        return "#A1A1AA" if self.is_dark else "#66666E"
+
 
 LIGHT_PALETTE = Palette(
-    surface="#FFFFFF",
-    surface_sunken="#F7F5F0",
-    surface_hover="#EFECE6",
+    surface="#F3F1EC",
+    surface_sunken="#FBFAF7",
+    surface_hover="#ECE9E1",
     canopy="#FF6233",
-    canopy_hi="#FF8F61",
+    canopy_hi="#FF7F55",
     canopy_deep="#E34A1C",
     canopy_soft="#FCEAE3",
     sky="#5E9BFF",
@@ -80,35 +168,146 @@ LIGHT_PALETTE = Palette(
     cutaway_soft="#FCE8EC",
     landed="#1FA971",
     landed_soft="#E4F7EE",
-    ink="#15171C",
-    ink2="#5A606C",
-    ink3="#8C919C",
-    hairline="#E6E2DA",
-    hairline_strong="#D6D1C7",
+    ink="#1B1B1F",
+    ink2="#5F5F66",
+    ink3="#93939C",
+    hairline="#E6E2D9",
+    hairline_strong="#D5D0C4",
 )
 
+# OpenCode-style dark palette: near-black outer frame + rounded charcoal workspace.
 DARK_PALETTE = Palette(
-    surface="#09090B",
-    surface_sunken="#141418",
-    surface_hover="#1C1C22",
+    surface="#0E0E10",
+    surface_sunken="#17171A",
+    surface_hover="#232328",
     canopy="#FF6233",
-    canopy_hi="#FF8F61",
+    canopy_hi="#FF7F55",
     canopy_deep="#E34A1C",
-    canopy_soft="#2D1B16",
+    canopy_soft="#2E1B13",
     sky="#7EAFFF",
     hold="#FFBB2E",
     hold_deep="#E8A010",
     hold_soft="#2C2312",
-    cutaway="#FF5577",
-    cutaway_soft="#2F161D",
-    landed="#38C98B",
-    landed_soft="#142B22",
-    ink="#F4F4F6",
-    ink2="#8E8E98",
-    ink3="#6B7280",
-    hairline="#23232A",
-    hairline_strong="#2E2E38",
+    cutaway="#FF5C7A",
+    cutaway_soft="#33161D",
+    landed="#3DD68C",
+    landed_soft="#123023",
+    ink="#F4F4F5",
+    ink2="#A1A1AA",
+    ink3="#6F6F78",
+    hairline="#242429",
+    hairline_strong="#35353C",
 )
+
+# Floating dot-matrix pill tokens (match the dotted waveform capsule reference).
+PILL_FILL = "#0B0B0E"
+PILL_BORDER = "#2C2C33"
+PILL_EDGE = "#050507"
+PILL_SUB_FILL = "#16161A"
+PILL_SUB_BORDER = "#2A2A31"
+PILL_COLS = 24
+PILL_ROWS = 7
+
+
+def hex_to_rgb(color: str) -> tuple[int, int, int]:
+    """Parse ``#RRGGBB`` into an (r, g, b) tuple."""
+    c = color.lstrip("#")
+    return int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16)
+
+
+def rgb_to_hex(rgb: tuple[int, int, int]) -> str:
+    return "#%02x%02x%02x" % tuple(max(0, min(255, int(round(v)))) for v in rgb)
+
+
+def blend_hex(base: str, top: str, amount: float) -> str:
+    """Blend ``top`` over ``base`` by ``amount`` in [0, 1] without alpha."""
+    k = max(0.0, min(1.0, float(amount)))
+    br, bg, bb = hex_to_rgb(base)
+    tr, tg, tb = hex_to_rgb(top)
+    return rgb_to_hex((br + (tr - br) * k, bg + (tg - bg) * k, bb + (tb - bb) * k))
+
+
+def dot_waveform_colors(state: str) -> tuple[str, str]:
+    """Return (dim, bright) dot colors for a pill state."""
+    if state == "error":
+        return "#2A151A", "#FF8090"
+    if state in ("paused", "waiting"):
+        return "#2A2110", "#FFC15A"
+    if state == "done":
+        return "#2C1C14", "#FF9A72"
+    return "#24242B", "#F3F3F6"
+
+
+def dot_waveform_intensity(
+    state: str,
+    col: int,
+    row: int,
+    *,
+    cols: int = PILL_COLS,
+    rows: int = PILL_ROWS,
+    level: float = 0.0,
+    phase: float = 0.0,
+    reduce_motion: bool = False,
+) -> float:
+    """Per-dot brightness in [0, 1] for the floating pill's dotted waveform.
+
+    Pure function so the pill look stays deterministic and unit-testable.
+    Listening forms two bright humps across the capsule like the reference;
+    other states animate a travelling wave, settle, or break into an error
+    ripple. ``phase`` is in seconds (or radians when driven by a tick counter).
+    """
+    if cols < 2 or rows < 2:
+        return 0.0
+    u = col / float(cols - 1)
+    mid = (rows - 1) / 2.0
+    v = max(0.0, 1.0 - abs(row - mid) / mid)  # 1 at the centre row, 0 at edges
+    t = 0.0 if reduce_motion else phase
+    lvl = max(0.0, min(1.0, float(level)))
+    base = 0.055 + 0.065 * v
+    axis = 0.14 if row == int(round(mid)) else 0.0
+    env = max(0.0, math.sin(math.pi * u)) ** 0.65
+
+    if state == "listening":
+        wave = abs(math.sin(2.0 * math.pi * u + 0.16 * math.sin(t * 1.6))) ** 1.35
+        breath = 0.84 + 0.16 * math.sin(t * 3.0 + u * 9.0)
+        amp = env * wave * breath * (0.58 + 0.42 * max(0.22, lvl)) * (v**1.45)
+        return min(1.0, base + axis * 0.45 + amp)
+
+    if state in ("thinking", "working", "confirming"):
+        wave = abs(math.sin(2.0 * math.pi * (1.35 * u - 0.42 * t))) ** 1.45
+        breath = 0.82 + 0.18 * math.sin(t * 2.4 + u * 6.0)
+        amp = env * wave * breath * (0.4 + 0.42 * v) * (v**0.7)
+        return min(1.0, base + axis * 0.45 + amp)
+
+    if state == "waiting":
+        wave = abs(math.sin(2.0 * math.pi * u)) ** 1.35
+        breath = 0.8 + 0.2 * math.sin(t * 3.0)
+        amp = env * wave * breath * (v**1.45) * 0.62
+        return min(1.0, base + axis * 0.45 + amp)
+
+    if state == "paused":
+        wave = abs(math.sin(2.0 * math.pi * u)) ** 1.35
+        breath = 0.76 + 0.24 * math.sin(t * 1.8)
+        amp = env * wave * breath * (v**1.45) * 0.44
+        return min(1.0, base + axis * 0.4 + amp)
+
+    if state == "done":
+        wave = abs(math.sin(2.0 * math.pi * u)) ** 1.35
+        settle = 0.82 + 0.18 * math.sin(t * 3.5 + u * 8.0)
+        amp = env * wave * settle * (v**1.4) * 0.72
+        return min(1.0, base + axis * 0.55 + amp)
+
+    if state == "error":
+        saw = abs(((u * 3.0 + t * 0.3) % 1.0) - 0.5) * 2.0
+        ridge = max(0.0, 1.0 - abs(row / float(rows - 1) - saw) * 2.4)
+        amp = ridge * (0.35 + 0.45 * v)
+        return min(1.0, base + axis * 0.3 + amp)
+
+    # idle: soft resting double-hump with slow breathing
+    wave = abs(math.sin(2.0 * math.pi * u + 0.05 * math.sin(t * 1.2))) ** 1.4
+    breath = 0.82 + 0.18 * math.sin(t * 2.0 + u * 5.0)
+    amp = env * wave * breath * (v**1.45) * 0.56
+    return min(1.0, base + axis * 0.5 + amp)
 
 
 def windows_prefers_light() -> bool:
@@ -380,6 +579,7 @@ class VoiceBarState:
     """Offline state machine for the Wispr-style floating pill."""
 
     state: str = "idle"
+    error_text: str = ""
     transcript: str = ""
     step_text: str = ""
     paused_by_user: bool = False

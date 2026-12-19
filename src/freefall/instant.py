@@ -86,6 +86,35 @@ class Intent:
     pages: float = 0.0  # scroll: signed pages (down > 0); plan() turns it into pixels of the frame
 
 
+# Exact phrases only. All expansions are parsed and pass through the normal gate.
+WINDOWS_PHRASES = (
+    ("Scroll down", "neeche scroll karo"), ("Scroll up", "upar scroll karo"),
+    ("Page down", "ek page neeche"), ("Page up", "ek page upar"),
+    ("Next tab", "agla tab"), ("Previous tab", "pichla tab"),
+    ("New tab", "naya tab kholo"), ("Reopen tab", "band tab kholo"),
+    ("Zoom in", "zoom badhao"), ("Zoom out", "zoom kam karo"),
+    ("Reset zoom", "zoom reset karo"), ("Find on page", "is page par dhundho"),
+    ("Go back", "wapas jao"), ("Go forward", "aage jao"),
+    ("Reload", "page refresh karo"), ("Address bar", "address bar kholo"),
+    ("Go to top", "sabse upar"), ("Go to bottom", "sabse neeche"),
+    ("Open Chrome", "chrome kholo"), ("Open Notepad", "notepad kholo"),
+    ("Open Calculator", "calculator kholo"), ("Undo", "undo karo"),
+    ("Click", "click karo"), ("Double click", "double click karo"),
+    ("Right click", "right click karo"),
+)
+_ALIASES = {hi: en.lower() for en, hi in WINDOWS_PHRASES}
+_ALIASES.update({"क्रोम खोलो": "open chrome", "गूगल क्रोम खोलो": "open chrome",
+                 "अगला टैब": "next tab", "पिछला टैब": "previous tab", "नया टैब खोलो": "new tab",
+                 "नीचे स्क्रॉल करो": "scroll down", "ऊपर स्क्रॉल करो": "scroll up",
+                 "एक पेज नीचे": "page down", "एक पेज ऊपर": "page up", "क्लिक करो": "click",
+                 "स्क्रॉल डाउन": "scroll down", "स्क्रॉल अप": "scroll up",
+                 "स्क्रोल डाउन": "scroll down", "स्क्रोल अप": "scroll up"})
+_SHORTCUTS = {"new tab":"ctrl+t", "reopen tab":"ctrl+shift+t", "reset zoom":"ctrl+0",
+              "find on page":"ctrl+f", "go back":"alt+left", "go forward":"alt+right",
+              "reload":"ctrl+r", "refresh":"ctrl+r", "address bar":"ctrl+l",
+              "go to top":"ctrl+home", "go to bottom":"ctrl+end", "undo":"ctrl+z"}
+
+
 def _clean(text: str) -> str:
     s = text.strip().replace("’", "'")
     s = _POLITE.sub("", s)
@@ -121,6 +150,17 @@ def match(
     if not s:
         return None
     low = s.lower()
+    if resolve_platform(platform) == "windows":
+        alias = _ALIASES.get(low.rstrip("।"))
+        if alias:
+            s = low = alias
+        if low in _SHORTCUTS:
+            return Intent("press", keys=tuple(parse_combo(_SHORTCUTS[low])))
+    # Whole utterances only. Never rewrite dictated text or compound tasks.
+    if re.fullmatch(r"(?:neeche|niche|नीचे) (?:scroll|स्क्रॉल|स्क्रोल) (?:karo|करो)।?", low):
+        return Intent("scroll", dy=3 * NOTCH_PX)
+    if re.fullmatch(r"(?:upar|ऊपर) (?:scroll|स्क्रॉल|स्क्रोल) (?:karo|करो)।?", low):
+        return Intent("scroll", dy=-3 * NOTCH_PX)
     verb, _, rest = s.partition(" ")
     verb = verb.lower()
     rest = rest.strip()

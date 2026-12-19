@@ -285,6 +285,38 @@ def test_winmm_64bit_argtypes_and_empty_audio_guard(monkeypatch):
 
 
 
+def test_winmm_capture_picks_the_louder_channel_and_downmixes_to_24k_mono():
+    import array
+
+    from freefall.winapp.audio_win import MicRecorder
+
+    mic = MicRecorder(rate=24000, channels=1)
+    mic._cap_rate, mic._cap_channels = 48000, 2
+    # 48 kHz stereo where the two capsules are wired out of phase: the sum
+    # cancels, but either channel alone carries the speech.
+    left = [400, 400, -400, -400, 400, 400, -400, -400]
+    stereo = array.array("h")
+    for v in left:
+        stereo.extend((v, -v))
+    out = array.array("h")
+    out.frombytes(mic._to_target(stereo.tobytes()))
+    assert list(out) == [400, -400, 400, -400]  # 24 kHz, one channel, not cancelled
+
+    # An odd trailing sample is carried into the next buffer, not dropped.
+    mic2 = MicRecorder(rate=24000, channels=1)
+    mic2._cap_rate, mic2._cap_channels = 48000, 1
+    first = array.array("h", [1000, 1000, 1000]).tobytes()
+    second = array.array("h", [1000, 1000, 1000]).tobytes()
+    pcm = array.array("h")
+    pcm.frombytes(mic2._to_target(first) + mic2._to_target(second))
+    assert list(pcm) == [1000, 1000, 1000]
+
+    # Same rate / channel layout: passed through untouched.
+    mic3 = MicRecorder(rate=24000, channels=1)
+    raw = array.array("h", [7, -7, 7]).tobytes()
+    assert mic3._to_target(raw) == raw
+
+
 # ---- review findings on the first revision (pointer in Drive, push to talk, Esc twice, failed batch)
 def _drive_client(monkeypatch, errors):
     from freefall.act.mapping import Mapping
@@ -501,7 +533,8 @@ def test_takeover_releases_keys_and_notifies_and_pre_action_point_at(monkeypatch
     # Pre-action point_at highlight before click in _run_commands
     client.cfg.mode = "dry-run"
     asyncio.run(client._run_commands([{"cmd_id": "c1", "line": "click 40 25", "mode": "dry-run"}]))
-    assert any(it.kind == "point_at" and it.args["x"] == 40 and it.args["y"] == 25 for it in client.overlay.items)
+    # 100x50 frame on a 200x100 display, including pixel-centre offset.
+    assert any(it.kind == "point_at" and it.args["x"] == 81 and it.args["y"] == 51 for it in client.overlay.items)
     assert draws and sent[-1][0] == "computer.command.results"
 
 
@@ -727,3 +760,34 @@ def test_parse_hotkey_vks():
     assert parse_hotkey_vks("Ctrl+Shift+K") == (VK_CONTROL, 0x10, ord("K"))
     assert parse_hotkey_vks("") == (VK_CONTROL, VK_MENU, VK_SPACE)
 
+
+def test_hindi_scroll_matches_only_complete_requests():
+    from freefall.instant import match
+
+    for phrase in ("neeche scroll karo", "Niche scroll karo!", "नीचे स्क्रॉल करो।", "नीचे scroll करो"):
+        assert match(phrase) == match("scroll down")
+    assert match("neeche scroll karo and send email") is None
+    assert match('type "neeche scroll karo"').text == "neeche scroll karo"
+
+
+def test_pill_ignores_previous_task_replays():
+    seen = []
+    client = BrainSessionClient(WinAppConfig(), AppCallbacks(on_task=seen.append))
+    for task_id, state in [(1, "active"), (1, "done"), (1, "done"), (2, "active"), (1, "done"), (2, "done")]:
+        asyncio.run(client._handle_event({"type": "task.updated", "data": {"task_id": task_id, "state": state}}))
+    assert [d["task_id"] for d in seen] == [1, 1, 2, 2]
+
+
+def test_stop_during_highlight_skips_click(monkeypatch):
+    client, seen, sent = _drive_client(monkeypatch, [])
+    client.callbacks.on_draw_update = client._interrupted.set
+    asyncio.run(client._run_commands([{"cmd_id": "1", "line": "click 20 10", "mode": "drive"}]))
+    assert not seen
+    assert sent[-1][1]["results"][0]["error"] == "Interrupted"
+
+
+def test_whisper_language_hint():
+    from freefall.audio.stt import make_stt
+
+    assert make_stt("whisper:small", Config(stt_language="hi")).language_code == "hi"
+    assert make_stt("whisper:small", Config(stt_language="auto")).language_code == ""

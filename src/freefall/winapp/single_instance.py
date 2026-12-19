@@ -23,9 +23,12 @@ class MutexBackend(Protocol):
 class _Win32MutexBackend:
     def create_mutex(self, name: str) -> tuple[int, bool]:
         k32 = ctypes.windll.kernel32
+        k32.CreateMutexW.restype = wintypes.HANDLE
         k32.SetLastError(0)
         handle = k32.CreateMutexW(None, False, name)
         err = k32.GetLastError()
+        if not handle:
+            raise ctypes.WinError(err)
         return int(handle or 0), err == ERROR_ALREADY_EXISTS
 
     def close_mutex(self, handle: int) -> None:
@@ -37,8 +40,7 @@ class _Win32MutexBackend:
         hwnd = u32.FindWindowW(TRAY_WINDOW_CLASS, None)
         if not hwnd:
             return False
-        u32.PostMessageW(hwnd, WM_WAKE_POPOVER, 0, 0)
-        return True
+        return bool(u32.PostMessageW(hwnd, WM_WAKE_POPOVER, 0, 0))
 
 
 class SingleInstanceGuard:

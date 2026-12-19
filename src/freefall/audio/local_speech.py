@@ -308,6 +308,18 @@ def language(supported: tuple[str, ...]) -> str:
     return supported[0]
 
 
+def _language_code(code: str | None) -> str:
+    """Bare ISO 639-1/2 code for a local model; "" means let it detect the language.
+
+    The UI stores "auto" for automatic detection, which is not a language code
+    onnx-asr accepts, so it (and any malformed value) falls back to detection."""
+    raw = (code or "").strip().lower().replace("_", "-")
+    if raw in {"", "auto", "detect"}:
+        return ""
+    base = raw.split("-", 1)[0]
+    return base if base.isalpha() and 2 <= len(base) <= 3 else ""
+
+
 class Model:
     def __init__(self, spec: str):
         import numpy as np
@@ -324,7 +336,52 @@ class Model:
             m.kind, str(model_dir(spec)), quantization=m.variant, sess_options=opts, providers=["CPUExecutionProvider"]
         )
 
-    def transcribe(self, pcm: bytes, rate: int) -> str:
+    def _condition(self, wave):
+        """Make quiet microphone audio work for speech models.
+
+        Laptop microphones and Windows' default input gain often deliver speech
+        around -40 to -55 dBFS, and peak around -25 dBFS. Whisper's log-mel
+        frontend then hears only noise ("[INAUDIBLE]") unless the clip is
+        trimmed to speech and brought up to a healthy level. Remove DC/rumble,
+        keep only the frames within 25 dB of the loudest 30 ms frame, then
+        normalize towards -20 dBFS RMS without letting the peak clip."""
+        np = self.np
+        if len(wave) == 0:
+            return wave
+        wave = (wave - float(wave.mean())).astype(np.float32)
+        if len(wave) > 1:
+            spectrum = np.fft.rfft(wave)
+            freqs = np.fft.rfftfreq(len(wave), 1.0 / RATE)
+            spectrum *= 1.0 / np.sqrt(1.0 + (80.0 / np.maximum(freqs, 1e-6)) ** 4)
+            wave = np.fft.irfft(spectrum, len(wave)).astype(np.float32)
+        step = max(1, int(RATE * 0.03))
+        frames = len(wave) // step
+        if frames == 0:
+            return wave
+        energies = np.sqrt(np.mean(wave[: frames * step].reshape(frames, step) ** 2, axis=1) + 1e-12)
+        loud = float(energies.max())
+        if loud < 1e-5:  # digital silence
+            return wave
+        # Speech is the part within about 25 dB of the loudest frame. The
+        # absolute -55 dBFS floor keeps a quiet room out; a very quiet
+        # recording falls back to the relative level so it still gets a try.
+        keep = np.flatnonzero(energies > max(loud * (10.0 ** (-25.0 / 20.0)), 10.0 ** (-55.0 / 20.0)))
+        if len(keep) == 0:
+            keep = np.flatnonzero(energies > loud * (10.0 ** (-25.0 / 20.0)))
+        if len(keep) == 0:
+            return wave
+        pad = max(1, int(0.15 * RATE / step))
+        start = max(0, int(keep[0]) - pad) * step
+        end = min(len(wave), (int(keep[-1]) + 1 + pad) * step)
+        wave = wave[start:end]
+        if len(wave) == 0:
+            return wave
+        rms = float(np.sqrt(np.mean(wave**2)) + 1e-9)
+        peak = float(np.max(np.abs(wave)) + 1e-9)
+        gain = min(0.95 / peak, 0.1 / rms)  # target about -20 dBFS RMS, ceiling 0.95 peak
+        return np.clip(wave * gain, -1.0, 1.0).astype(np.float32)
+
+    def transcribe(self, pcm: bytes, rate: int, language_code: str = "") -> str:
         np = self.np
         wave = np.frombuffer(pcm[: len(pcm) // 2 * 2], np.int16).astype(np.float32) / 32768
         if rate != RATE and len(wave):
@@ -332,6 +389,13 @@ class Model:
             wave = np.interp(at, np.arange(len(wave)), wave).astype(np.float32)
         if len(wave) < RATE // 10:
             return ""
+        wave = self._condition(wave)
+        language_code = _language_code(language_code)
+        if language_code and self.spec.startswith("whisper:"):
+            try:
+                return str(self.asr.recognize(wave, sample_rate=RATE, language=language_code)).strip()
+            except Exception:
+                pass  # a code the model does not know: detect the language instead
         return str(self.asr.recognize(wave, sample_rate=RATE, **self.options)).strip()
 
 
@@ -339,7 +403,7 @@ _model: Model | None = None
 _lock = threading.Lock()  # one load, and one utterance at a time
 
 
-def _run(spec: str, pcm: bytes | None, rate: int = RATE) -> str:
+def _run(spec: str, pcm: bytes | None, rate: int = RATE, language_code: str = "") -> str:
     global _model
     with _lock:
         if _model is None or _model.spec != spec:
@@ -347,7 +411,9 @@ def _run(spec: str, pcm: bytes | None, rate: int = RATE) -> str:
                 raise LocalSpeechError(why)
             _model = None  # free the other one first
             _model = Model(spec)
-        return _model.transcribe(pcm, rate) if pcm is not None else ""
+        if pcm is None:
+            return ""
+        return _model.transcribe(pcm, rate, language_code)
 
 
 def preload(spec: str) -> None:
@@ -357,7 +423,8 @@ def preload(spec: str) -> None:
 
 
 class LocalTranscription:
-    def __init__(self, spec: str):
+    def __init__(self, spec: str, language_code: str = ""):
+        self.language_code = _language_code(language_code)
         self.name = spec
         self.last_ms = 0.0
 
@@ -367,6 +434,6 @@ class LocalTranscription:
 
     async def transcribe(self, pcm: bytes, rate: int) -> str:
         t0 = time.perf_counter()
-        text = await asyncio.to_thread(_run, self.name, pcm, rate)
+        text = await asyncio.to_thread(_run, self.name, pcm, rate, self.language_code)
         self.last_ms = (time.perf_counter() - t0) * 1000
         return text
