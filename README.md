@@ -22,6 +22,10 @@ OpenSkiee is a desktop agent that **sees your screen, hears your voice, and acts
 
 Built for Windows from the ground up, with a floating voice pill, a full desktop app, and Hindi + Hinglish commands that run **locally in about a millisecond** — no model call, no API key.
 
+<p align="center">
+  <img src="assets/openskiee/home.png" alt="OpenSkiee Home: ready when you are, with quick commands, recent activity and the command bar" width="820">
+</p>
+
 ## Highlights
 
 | | |
@@ -54,6 +58,33 @@ Built for Windows from the ground up, with a floating voice pill, a full desktop
 1. **Press** `Ctrl + Alt + Space` and speak.
 2. **Watch** the pill show your live transcript and the current step.
 3. **Stay in control** — touching the mouse or keyboard pauses OpenSkiee. Press **Esc twice** to stop everything.
+
+The floating Dot Scope HUD pill, in its states:
+
+<p align="center">
+  <img src="assets/openskiee/pill-listening.png" alt="Listening: live transcript in the pill" height="78">
+  <img src="assets/openskiee/pill-thinking.png" alt="Thinking: checking the action for safety" height="78">
+  <img src="assets/openskiee/pill-working.png" alt="Working: showing the current step" height="78">
+  <br>
+  <img src="assets/openskiee/pill-done.png" alt="Done: result summary in the pill" height="78">
+  <img src="assets/openskiee/pill-paused.png" alt="Paused: you have control, with a resume button" height="78">
+  <img src="assets/openskiee/pill-error.png" alt="Error: plain message in the pill" height="78">
+  <img src="assets/openskiee/pill-idle.png" alt="Idle: ready for the next command" height="78">
+</p>
+
+## Screenshots
+
+| Home | History |
+|---|---|
+| ![Home](assets/openskiee/home.png) | ![History](assets/openskiee/history.png) |
+| **Instant commands** | **Insights** |
+| ![Instant commands](assets/openskiee/commands.png) | ![Insights](assets/openskiee/insights.png) |
+| **Settings — General** | **Settings — Voice** |
+| ![Settings General](assets/openskiee/settings-general.png) | ![Settings Voice](assets/openskiee/settings-voice.png) |
+| **Settings — Models** | **Settings — Safety** |
+| ![Settings Models](assets/openskiee/settings-models.png) | ![Settings Safety](assets/openskiee/settings-safety.png) |
+| **Settings — About** | **Onboarding** |
+| ![Settings About](assets/openskiee/settings-about.png) | ![Onboarding](assets/openskiee/onboarding.png) |
 
 ## Install
 
