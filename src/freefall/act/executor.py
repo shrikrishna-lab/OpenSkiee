@@ -34,6 +34,8 @@ class Executor:
         self.held = HeldState()
         # Where the last posted pointer event went, and where the held mouse
         # button went down: release_all lets go there.
+        # A client may interrupt one task without latching the emergency stop.
+        self.interrupted = None
         self.pointer: tuple[float, float] | None = None
         self.pressed_at: tuple[float, float] | None = None
 
@@ -73,6 +75,9 @@ class Executor:
     async def _post_events(self, res: ExecResult) -> None:
         prev: OSEvent | None = None
         for ev in res.events:
+            if self.interrupted is not None and self.interrupted.is_set():
+                res.error = "interrupted by user"
+                break
             if self.killswitch.stopped:
                 res.error = "stopped by kill switch"
                 break
@@ -83,6 +88,9 @@ class Executor:
                 await asyncio.sleep(0.015)  # let the target see hover before the press
             if self.killswitch.stopped:
                 res.error = "stopped by kill switch"
+                break
+            if self.interrupted is not None and self.interrupted.is_set():
+                res.error = "interrupted by user"
                 break
             self.backend.post(ev)
             if ev.kind == "key_down" and ev.key not in self.held.keys:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import array
 import ctypes
 import queue
 import subprocess
@@ -116,12 +117,22 @@ def hotkey_down(hotkey: str = "Ctrl+Alt+Space") -> bool:
 
 
 class MicRecorder:
-    """Records 24 kHz mono PCM16 audio via sounddevice (if installed) or WinMM."""
+    """Records PCM16 audio: sounddevice if installed, else WinMM.
+
+    The recording is delivered as ``rate`` Hz mono by default (24 kHz for the
+    brain).  WinMM commonly only opens a laptop microphone array at its own
+    mix format (48 kHz stereo), and asking Windows to downmix on the way in
+    both quiets the signal and can cancel the two capsules against each other.
+    So when 24 kHz mono is asked for, capture at 48 kHz stereo if the device
+    accepts it, keep the louder channel and average sample pairs down to
+    24 kHz mono.
+    """
 
     def __init__(self, rate: int = 24000, channels: int = 1, chunk_ms: int = 100):
         self.rate = rate
         self.channels = channels
         self.chunk_samples = max(240, int(rate * chunk_ms / 1000))
+        self._chunk_ms = chunk_ms
         self._q: queue.Queue[bytes] = queue.Queue(maxsize=64)
         self._lock = threading.Lock()
         self._stopping = False
@@ -130,6 +141,9 @@ class MicRecorder:
         self._hwi: wintypes.HANDLE | None = None
         self._bufs: list[tuple[_WaveHdr, ctypes.Array]] = []
         self._cb_ref: Any = None
+        self._cap_rate = rate
+        self._cap_channels = channels
+        self._carry = array.array("h")
         self.backend = "none"
 
     def start(self) -> bool:
@@ -185,16 +199,96 @@ class MicRecorder:
             self._sd_stream = None
             return False
 
+    def _to_target(self, pcm: bytes) -> bytes:
+        """Turn one captured buffer into the configured rate/channel PCM16."""
+        if not pcm:
+            return b""
+        cap_rate, cap_ch = self._cap_rate, self._cap_channels
+        rate, channels = self.rate, self.channels
+        if (cap_rate, cap_ch) == (rate, channels):
+            return pcm
+        src = array.array("h")
+        src.frombytes(pcm[: len(pcm) // 2 * 2])
+        if sys.byteorder != "little":
+            src.byteswap()
+        frames = len(src) // cap_ch
+        if frames == 0:
+            return b""
+        if cap_ch > 1:
+            # Laptop arrays can wire the capsules out of phase: their sum
+            # cancels, so use whichever channel carries the most energy.
+            best, best_energy = 0, -1
+            for c in range(cap_ch):
+                ch = src[c : frames * cap_ch : cap_ch]
+                energy = sum(v * v for v in ch)
+                if energy > best_energy:
+                    best, best_energy = c, energy
+            src = src[best : frames * cap_ch : cap_ch]
+        else:
+            src = src[:frames]
+        if cap_rate == rate:
+            mono = src
+        elif cap_rate == rate * 2:
+            if self._carry:
+                src = array.array("h", [self._carry[0]]) + src
+                self._carry = array.array("h")
+            pairs = len(src) // 2
+            mono = array.array("h", [0]) * pairs
+            for i in range(pairs):
+                mono[i] = (src[2 * i] + src[2 * i + 1]) // 2
+            if len(src) & 1:
+                self._carry = array.array("h", [src[-1]])
+        else:
+            out_len = max(1, int(len(src) * rate / cap_rate))
+            step = cap_rate / rate
+            mono = array.array("h", [0]) * out_len
+            for i in range(out_len):
+                pos = i * step
+                j = min(int(pos), len(src) - 1)
+                frac = pos - j
+                nxt = src[min(j + 1, len(src) - 1)]
+                mono[i] = int(round(src[j] + (nxt - src[j]) * frac))
+        if channels != 1:
+            multi = array.array("h", [0]) * (len(mono) * channels)
+            for c in range(channels):
+                multi[c::channels] = mono
+            mono = multi
+        if sys.byteorder != "little":
+            mono.byteswap()
+        return mono.tobytes()
+
+    def _push_capture(self, pcm: bytes) -> None:
+        self._push(self._to_target(pcm))
+
     def _start_winmm(self) -> bool:
         if _WAVE_IN_PROC is None:
             return False
         winmm = _configure_winmm(ctypes.windll.winmm)
+        if (self.rate, self.channels) == (24000, 1):
+            formats = [(48000, 2), (48000, 1), (24000, 2), (24000, 1)]
+        else:
+            formats = [(self.rate, self.channels)]
+        seen: set[tuple[int, int]] = set()
+        for cap_rate, cap_ch in formats:
+            if (cap_rate, cap_ch) in seen:
+                continue
+            seen.add((cap_rate, cap_ch))
+            if self._open_winmm(winmm, cap_rate, cap_ch):
+                return True
+        return False
+
+    def _open_winmm(self, winmm: Any, cap_rate: int, cap_ch: int) -> bool:
+        with self._lock:
+            self._stopping = False
+        self._cap_rate = cap_rate
+        self._cap_channels = cap_ch
+        self._carry = array.array("h")
         wfx = _WaveFormatEx(
             wFormatTag=WAVE_FORMAT_PCM,
-            nChannels=self.channels,
-            nSamplesPerSec=self.rate,
-            nAvgBytesPerSec=self.rate * self.channels * 2,
-            nBlockAlign=self.channels * 2,
+            nChannels=cap_ch,
+            nSamplesPerSec=cap_rate,
+            nAvgBytesPerSec=cap_rate * cap_ch * 2,
+            nBlockAlign=cap_ch * 2,
             wBitsPerSample=16,
             cbSize=0,
         )
@@ -213,7 +307,7 @@ class MicRecorder:
                     return
                 n = int(hdr.dwBytesRecorded)
                 if n > 0 and hdr.lpData:
-                    self._push(ctypes.string_at(hdr.lpData, n))
+                    self._push_capture(ctypes.string_at(hdr.lpData, n))
                 hdr.dwBytesRecorded = 0
                 if not self._stopping and self._hwi is not None and self._hwi.value:
                     winmm.waveInAddBuffer(self._hwi, ctypes.byref(hdr), ctypes.sizeof(_WaveHdr))
@@ -224,7 +318,8 @@ class MicRecorder:
         if rc != 0 or not hwi.value:
             return False
 
-        buf_bytes = self.chunk_samples * self.channels * 2
+        frames = max(240, int(cap_rate * self._chunk_ms / 1000))
+        buf_bytes = frames * cap_ch * 2
         entries: list[tuple[_WaveHdr, ctypes.Array]] = []
         try:
             for _ in range(4):

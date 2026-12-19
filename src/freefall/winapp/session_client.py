@@ -25,12 +25,11 @@ from ..capture.gate import ChangeGate, encode_jpeg
 from ..clock import SessionClock
 from ..commands import GUIDE_VERBS, Command, parse_line
 from ..config import _is_loopback
-
-APP_KEYS_ENV = "FREEFALL_APP_KEYS"
 from ..safety.killswitch import KillSwitch
 from ..server.session import HEADER
 from .overlay import OverlayModel
 
+APP_KEYS_ENV = "FREEFALL_APP_KEYS"
 DEFAULT_WS_URL = "ws://127.0.0.1:8765/v1/session"
 
 
@@ -89,6 +88,23 @@ def _cursor_point() -> dict[str, int]:
     if ctypes.windll.user32.GetCursorPos(ctypes.byref(pt)):
         return {"x": int(pt.x), "y": int(pt.y)}
     return {"x": 0, "y": 0}
+
+
+def launch_app(name: str) -> None:
+    """Fixed Windows applications only, without shell, URLs or user arguments."""
+    system = Path(os.environ["SystemRoot"]) / "System32"
+    chrome = Path("Google/Chrome/Application/chrome.exe")
+    allowed = {
+        "notepad": [system / "notepad.exe"],
+        "calculator": [system / "calc.exe"],
+        "chrome": [Path(os.environ[k]) / chrome for k in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA") if k in os.environ],
+    }
+    key = name.strip().casefold()
+    paths = allowed.get("chrome" if key == "google chrome" else key, [])
+    exe = next((path for path in paths if path.is_file()), None)
+    if not exe:
+        raise FileNotFoundError("Supported apps are Chrome, Calculator and Notepad. Check installation.")
+    subprocess.Popen([str(exe)], shell=False)
 
 
 class BrainProcessManager:
@@ -198,6 +214,9 @@ class BrainSessionClient:
         self._audio_seq = 0
         self._talk_bytes = 0
         self._last_frame = None
+        self._confirming = False
+        self._active_task_id = None
+        self._interrupted = threading.Event()
         self._live_on = False
         self._send_lock: asyncio.Lock | None = None
 
@@ -208,11 +227,17 @@ class BrainSessionClient:
     def start(self) -> None:
         if self._thread is not None:
             return
+        self._confirming = False
+        self._active_task_id = None
+        self._last_frame = None
+        self._talk_bytes = 0
+        self._interrupted.clear()
         self._stop_evt.clear()
         self._thread = threading.Thread(target=self._thread_main, name="freefall-winapp", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
+        self._interrupted.set()
         self._stop_evt.set()
         if self._loop and self._loop.is_running():
             self._loop.call_soon_threadsafe(self._cancel_ws)
@@ -231,6 +256,10 @@ class BrainSessionClient:
         self._post_coro(self._send_json("input.text.append", text=text))
 
     def stop_task(self) -> None:
+        self._talk_bytes = 0
+        self._interrupted.set()
+        if self._executor:
+            self._executor.release_all()
         self._post_coro(self._send_json("computer.input.nack", scope="escape", cmd_ids=[], released=[]))
 
     def send_audio_chunk(self, pcm: bytes) -> None:
@@ -283,6 +312,8 @@ class BrainSessionClient:
     def _post_coro(self, coro) -> None:
         if self._loop and self._loop.is_running() and self._connected.is_set():
             asyncio.run_coroutine_threadsafe(coro, self._loop)
+        else:
+            coro.close()
 
     def _thread_main(self) -> None:
         loop = asyncio.new_event_loop()
@@ -329,12 +360,25 @@ class BrainSessionClient:
 
             self.callbacks.on_status("Connecting...")
             self._executor = self._make_executor()
+            self._executor.interrupted = self._interrupted
             self._start_monitor()
             host = urlsplit(self.cfg.brain_url).hostname
             connect_kw: dict[str, Any] = {"max_size": 8 << 20}
             if _is_loopback(host):
                 connect_kw["proxy"] = None
-            async with connect(self.cfg.brain_url, **connect_kw) as ws:
+            async def _open_ws():
+                try:
+                    return await connect(self.cfg.brain_url, **connect_kw).__aenter__()
+                except OSError:
+                    if not self.cfg.auto_serve:
+                        raise
+                    await asyncio.sleep(0.35)
+                    self._brain_mgr = BrainProcessManager(self.cfg, self.keys)
+                    self._brain_mgr.ensure_running()
+                    return await connect(self.cfg.brain_url, **connect_kw).__aenter__()
+
+            ws = await _open_ws()
+            try:
                 self._ws = ws
                 displays = self._display_info()
                 await self._send_json(
@@ -357,9 +401,16 @@ class BrainSessionClient:
                             break
                         if isinstance(raw, str):
                             await self._handle_event(json.loads(raw))
+                    if not self._stop_evt.is_set():
+                        raise ConnectionError("Brain disconnected. Reconnect from Settings.")
                 finally:
                     cap_task.cancel()
                     await asyncio.gather(cap_task, return_exceptions=True)
+            finally:
+                try:
+                    await ws.close()
+                except Exception:
+                    pass
         except Exception as exc:
             self.callbacks.on_error("connection", str(exc))
             self.callbacks.on_status(f"Disconnected: {exc}")
@@ -367,6 +418,8 @@ class BrainSessionClient:
             self._connected.clear()
             self._ws = None
             self._stop_monitor()
+            if self._executor is not None:
+                self._executor.release_all()
 
     def _display_info(self) -> list[dict[str, Any]]:
         try:
@@ -387,6 +440,7 @@ class BrainSessionClient:
         """Pause Drive/Live on user mouse/key takeover and release any held keys."""
         if not (self._live_on or self.cfg.mode == "drive"):
             return False
+        self._interrupted.set()
         if self._executor is not None and hasattr(self._executor, "release_all"):
             self._executor.release_all()
         self._post_coro(self._send_json("computer.input.nack", scope="user-input", cmd_ids=[], released=[]))
@@ -401,13 +455,22 @@ class BrainSessionClient:
 
             def on_esc2():
                 self._killswitch.trigger("Esc twice")
+                self.callbacks.on_error("stop", "Emergency stop. Restart before acting again.")
                 if self._executor:
                     self._executor.release_all()
                 self._post_coro(self._send_json("computer.input.nack", scope="escape", cmd_ids=[], released=[]))
 
-            self._monitor = UserInputMonitor(self._killswitch, on_user_input=self.handle_takeover, on_kill=on_esc2).start()
+            def user_input(kind):
+                if not self._confirming and (self._live_on or self._active_task_id is not None):
+                    self.handle_takeover(kind)
+
+            self._monitor = UserInputMonitor(self._killswitch, on_user_input=user_input, on_kill=on_esc2).start()
+            if getattr(self._monitor, "error", None):
+                raise RuntimeError(self._monitor.error)
         except Exception as exc:
-            self.callbacks.on_log(f"Input monitor unavailable: {exc}")
+            if self.cfg.mode in ("drive", "background"):
+                raise RuntimeError(f"Input monitor unavailable: {exc}") from exc
+            self.callbacks.on_error("monitor", f"Input monitor unavailable: {exc}")
 
     def _stop_monitor(self) -> None:
         if self._monitor is not None:
@@ -422,8 +485,9 @@ class BrainSessionClient:
             backend = MSSBackend()
             disp = pick_display(0)
         except Exception as exc:
-            self.callbacks.on_log(f"Capture disabled: {exc}")
+            self.callbacks.on_error("capture", f"Capture disabled: {exc}")
             return
+        failed = False
         gate = ChangeGate(threshold=1.5, heartbeat_s=2.0)
         interval = 1.0 / max(0.5, self.cfg.fps)
         while not self._stop_evt.is_set() and self._ws is not None:
@@ -443,8 +507,11 @@ class BrainSessionClient:
                         display=disp.display_id or 1,
                         scale=float(disp.scale or 1.0),
                     )
-            except Exception:
-                pass
+                failed = False
+            except Exception as exc:
+                if not failed:
+                    self.callbacks.on_error("capture", f"Screen capture failed: {exc}")
+                failed = True
             await asyncio.sleep(interval)
 
     async def _handle_event(self, ev: dict[str, Any]) -> None:
@@ -465,7 +532,11 @@ class BrainSessionClient:
             countdown = float(d.get("countdown_s", 60))
             loop = asyncio.get_running_loop()
 
+            # Interaction with the consent dialog is expected. Esc remains armed.
+            self._confirming = True
+
             def reply(approved: bool) -> None:
+                self._confirming = False
                 if loop.is_running():
                     asyncio.run_coroutine_threadsafe(
                         self._send_json("confirm.reply", confirm_id=cid, approved=approved), loop
@@ -475,6 +546,16 @@ class BrainSessionClient:
         elif kind == "computer.commands":
             await self._run_commands(d.get("cmds") or [])
         elif kind == "task.updated":
+            # publish_tasks sends the entire history, including already completed tasks.
+            task_id = d.get("task_id")
+            if d.get("state") == "active" and task_id != self._active_task_id:
+                self._active_task_id = task_id
+                self._interrupted.clear()
+            elif task_id != self._active_task_id:
+                return
+            if d.get("state") in ("done", "stopped"):
+                self._confirming = False
+                self._active_task_id = None
             self.callbacks.on_task(d)
         elif kind == "live.state":
             self._live_on = bool(d.get("on"))
@@ -525,15 +606,33 @@ class BrainSessionClient:
                 continue
             if parsed.verb in ("click", "double", "right") and "x" in parsed.args and "y" in parsed.args:
                 px, py = int(parsed.args["x"]), int(parsed.args["y"])
+                if self._last_frame is not None:
+                    from ..act.mapping import Mapping
+
+                    x, y = Mapping.for_frame(self._last_frame).to_global(px, py)
+                    px, py = round(x), round(y)
                 self.overlay.apply_command(
                     Command("point_at", {"x": px, "y": py, "ttl_s": 1.2}, f"point_at {px} {py}")
                 )
                 self.callbacks.on_draw_update()
+                if mode == "drive":
+                    await asyncio.sleep(0.15)  # let Tk paint before posting the click
             if mode == "dry-run":
                 self.callbacks.on_log(f"[dry-run] {line}")
                 results.append({"cmd_id": cid, "ok": True, "at": self._clock.now(), "observed": {"via": "dry-run"}})
                 continue
-            if self._executor is not None:
+            if self._interrupted.is_set() or self._executor is None:
+                error = "Interrupted" if self._interrupted.is_set() else "Executor unavailable"
+                results.append({"cmd_id": cid, "ok": False, "at": self._clock.now(), "error": error})
+            elif parsed.verb == "open" and mode == self.cfg.mode == "drive" and self.cfg.drive_consent:
+                try:
+                    if self._killswitch.stopped:
+                        raise OSError("Emergency stop is active")
+                    launch_app(parsed.args["text"])
+                    results.append({"cmd_id": cid, "ok": True, "at": self._clock.now(), "observed": {"via":"app"}})
+                except OSError as exc:
+                    results.append({"cmd_id": cid, "ok": False, "at": self._clock.now(), "error": str(exc)})
+            else:
                 res = await self._executor.execute(parsed, self._last_frame)
                 results.append(
                     {

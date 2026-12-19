@@ -1423,8 +1423,21 @@ def exit_with_app(stdin=None) -> None:
 
     def watch():
         try:
-            while stream.read(4096):
-                pass
+            if sys.platform == "win32":
+                # A pending read on the inherited pipe blocks Windows DLL
+                # initialization. The app never writes, only closes its end.
+                import ctypes
+                import msvcrt
+                from ctypes import wintypes
+
+                handle = wintypes.HANDLE(msvcrt.get_osfhandle(stream.fileno()))
+                peek = ctypes.WinDLL("kernel32").PeekNamedPipe
+                peek.restype = wintypes.BOOL
+                while peek(handle, None, 0, None, None, None):
+                    time.sleep(0.2)
+            else:
+                while stream.read(4096):
+                    pass
         except (OSError, ValueError):
             pass
         os.kill(os.getpid(), signal.SIGTERM)

@@ -8,10 +8,22 @@
       Name="OpenSkiee"
       Manufacturer="OpenSkiee"
       Version="$(var.Version)"
-      UpgradeCode="8CE23E8A-4ACA-422D-93C7-FC73103F1D20"
+      UpgradeCode="4175DD92-2863-49BA-A853-7782C581D2C0"
       Scope="perUser"
       Compressed="yes">
     <MajorUpgrade DowngradeErrorMessage="A newer version of OpenSkiee is already installed." />
+    <!-- Pre-0.3.1 installers shared an UpgradeCode with Freefall. Never
+         remove every product in that family. Select known OpenSkiee IDs. -->
+    <Upgrade Id="8CE23E8A-4ACA-422D-93C7-FC73103F1D20">
+      <UpgradeVersion Minimum="0.2.0" IncludeMinimum="yes" Maximum="0.3.0" IncludeMaximum="yes"
+                      OnlyDetect="yes" Property="LEGACY_PRODUCTS" />
+    </Upgrade>
+    <SetProperty Id="WIX_UPGRADE_DETECTED" Value="{593E90B8-C514-47C0-810B-68625CEA23AE}"
+                 After="FindRelatedProducts" Sequence="execute"
+                 Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND LEGACY_PRODUCTS &gt;&lt; &quot;{593E90B8-C514-47C0-810B-68625CEA23AE}&quot;" />
+    <SetProperty Id="WIX_UPGRADE_DETECTED" Value="{75FE60DA-3032-492A-9611-E70DB5D4AA84}"
+                 Action="MigrateOldOpenSkiee" After="FindRelatedProducts" Sequence="execute"
+                 Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND LEGACY_PRODUCTS &gt;&lt; &quot;{75FE60DA-3032-492A-9611-E70DB5D4AA84}&quot;" />
     <MediaTemplate EmbedCab="yes" />
     <Icon Id="OpenSkieeIcon" SourceFile="$(var.StageDir)\opskiee.ico" />
     <Property Id="ARPPRODUCTICON" Value="OpenSkieeIcon" />
