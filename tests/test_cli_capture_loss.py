@@ -64,7 +64,17 @@ def test_capture_loss(monkeypatch, tmp_path, capsys, when):
     monkeypatch.setattr(displays, "pick_display", lambda _: display)
     monkeypatch.setattr(displays, "cursor_position", lambda: (0, 0))
     monkeypatch.setattr(backends, "make_backend", lambda *_: SimpleNamespace(name="fake", grab=grab))
-    cfg = Config(provider="fake:demo", decider="local", fps=100, runs_dir=str(tmp_path), data_dir=str(tmp_path))
+    # This test is about capture loss, not heartbeats.  A slow runner can stall
+    # for more than the 2 s heartbeat between the first frame and the planner
+    # reading it, which legitimately renumbers the newest frame.
+    cfg = Config(
+        provider="fake:demo",
+        decider="local",
+        fps=100,
+        heartbeat_s=3600,
+        runs_dir=str(tmp_path),
+        data_dir=str(tmp_path),
+    )
     monkeypatch.setattr(cli, "load_config", lambda *_: cfg)
     rc = cli.main(["run", "--text", "test", "--no-tap"])
     output = capsys.readouterr().out

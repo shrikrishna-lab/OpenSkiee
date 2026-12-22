@@ -152,10 +152,16 @@ CARGO = PATH="$(TOOLCHAIN_BIN):$$PATH" cargo
 # Linux and Windows skip the macOS-only modules, so they report coverage
 # without a floor.
 COV_FLOOR := 80.11
+# Windows desktop GUI modules: macOS skips the Windows-only UI tests, so these
+# rendering/layout files would count their whole body as uncovered against the
+# brain's macOS floor. Only omit them from the macOS floor run, never elsewhere.
+COV_GUI_OMIT := --omit='*/freefall/winapp/ui.py,*/freefall/winapp/studio.py,*/freefall/winapp/dot_scope.py,*/freefall/winapp/app_glass.py,*/freefall/winapp/pill_hud.py,*/freefall/winapp/pill_chrome.py'
 ifeq ($(shell uname -s),Darwin)
 COV_FAIL_UNDER := $(COV_FLOOR)
+COV_OMIT := $(COV_GUI_OMIT)
 else
 COV_FAIL_UNDER := 0
+COV_OMIT :=
 endif
 # Own temp folder: the shared system one is cleaned up by other pytest runs on
 # the same machine, which fails tests at setup.
@@ -194,7 +200,7 @@ ci-schema: venv
 
 ci-python: venv
 	@mkdir -p .scratch/coverage
-	$(PY) -m coverage run -m pytest $(PYTEST_ARGS)
+	$(PY) -m coverage run $(COV_OMIT) -m pytest $(PYTEST_ARGS)
 	@echo "line coverage (%), floor $(COV_FAIL_UNDER):"
 	$(PY) -m coverage report --format=total --fail-under=$(COV_FAIL_UNDER)
 
